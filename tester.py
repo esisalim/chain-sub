@@ -131,6 +131,27 @@ def outbound(url, tag):
             "streamSettings": stream}
 
 
+DIRECT_IP = None
+
+
+def direct_ip():
+    """Runner's own exit IP; a test returning it went direct, not via xray."""
+    global DIRECT_IP
+    if DIRECT_IP is None:
+        env = {k: v for k, v in os.environ.items()
+               if not k.lower().endswith("_proxy")}
+        try:
+            r = subprocess.run(["curl", "-sS", "--max-time", "10", TRACE_URL],
+                               capture_output=True, text=True, env=env)
+            d = dict(l.split("=", 1) for l in r.stdout.strip().splitlines()
+                     if "=" in l)
+            DIRECT_IP = d.get("ip", "")
+        except Exception:
+            DIRECT_IP = ""
+        print(f"runner direct ip: {DIRECT_IP or 'unknown'}", flush=True)
+    return DIRECT_IP
+
+
 def test_one(item, idx):
     port = 18100 + idx
     cfg = {"log": {"loglevel": "warning"},
@@ -149,12 +170,19 @@ def test_one(item, idx):
             res["error"] = "xray_exit"
             return res
         t = time.time()
-        r = subprocess.run(["curl", "-sS", "--noproxy", "*", "--max-time", str(TIMEOUT),
+        # NOTE: never pass --noproxy here; "*" disables even the explicit
+        # --socks5-hostname proxy and curl goes direct (false positives).
+        env = {k: v for k, v in os.environ.items()
+               if not k.lower().endswith("_proxy")}
+        r = subprocess.run(["curl", "-sS", "--max-time", str(TIMEOUT),
                             "--socks5-hostname", f"127.0.0.1:{port}", TRACE_URL],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, env=env)
         res["ms"] = round((time.time() - t) * 1000)
         if r.returncode == 0 and "ip=" in r.stdout:
             d = dict(l.split("=", 1) for l in r.stdout.strip().splitlines() if "=" in l)
+            if d.get("ip") and d.get("ip") == direct_ip():
+                res["error"] = "direct_leak"
+                return res
             res.update(ok=True, exit_ip=d.get("ip"), loc=d.get("loc"))
             want = {v: k for k, v in COUNTRIES.items()}.get(item["country"])
             res["loc_match"] = (want is None or d.get("loc") == want)
@@ -176,7 +204,7 @@ def host_of(link):
 def select_best(results, per_country=PER_COUNTRY):
     by_country = {}
     for r in results:
-        if r["ok"]:
+        if r["ok"] and r.get("loc_match", True):
             by_country.setdefault(r["country"], []).append(r)
     selected = {}
     for country, lst in by_country.items():
@@ -204,6 +232,7 @@ def main():
     if not items:
         print("ERROR: no candidates collected; keeping previous results.json")
         return 2
+    direct_ip()
     with ThreadPoolExecutor(max_workers=10) as ex:
         results = list(ex.map(lambda a: test_one(a[1], a[0]), enumerate(items)))
     healthy = [r for r in results if r["ok"]]
