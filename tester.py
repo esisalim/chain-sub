@@ -44,9 +44,9 @@ COUNTRIES = {
 LINK_RE = re.compile(r"vless://[^\s\"'<>\\]+")
 
 
-def fetch_text(url):
+def fetch_text(url, timeout=30):
     req = urllib.request.Request(url, headers={"User-Agent": "chain-sub-tester/1.0"})
-    with urllib.request.urlopen(req, timeout=30) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read().decode("utf-8", "replace")
 
 
@@ -211,7 +211,18 @@ def test_one(item, idx):
                        gemini=probe_google(port, GEMINI_URL, env),
                        aistudio=probe_google(port, AISTUDIO_URL, env))
             want = {v: k for k, v in COUNTRIES.items()}.get(item["country"])
-            res["loc_match"] = (want is None or d.get("loc") == want)
+            # Second geo source: Cloudflare loc and client geo DBs disagree
+            # sometimes (an "Australia" exit showed as BD in PattNG).
+            geo = None
+            try:
+                geo = json.loads(fetch_text(
+                    f"http://ip-api.com/json/{d.get('ip')}?fields=countryCode",
+                    timeout=8)).get("countryCode")
+            except Exception:
+                pass
+            res["geo"] = geo
+            res["loc_match"] = (want is None or
+                                (d.get("loc") == want and geo in (None, want)))
         else:
             res["error"] = f"curl_rc={r.returncode}"
         return res

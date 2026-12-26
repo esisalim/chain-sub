@@ -80,8 +80,9 @@ export function buildSubscription(results, frontLink, perCountry = 2, geminiOnly
         // contains inbounds + outbounds + routing keys.
         dns: {
           servers: [
-            { address: "8.8.8.8", domains: ["geosite:private"],
-              skipFallback: true, finalQuery: true, tag: "direct-dns" },
+            // No geosite/geoip references: Windows PattN may lack the
+            // standard geo data files and the core then fails to start.
+            { address: "8.8.8.8", skipFallback: true, finalQuery: true, tag: "direct-dns" },
             "localhost",
           ],
           serveStale: true, enableParallelQuery: true,
@@ -106,8 +107,8 @@ export function buildSubscription(results, frontLink, perCountry = 2, geminiOnly
             { inboundTag: ["direct-dns"], outboundTag: "direct" },
             { inboundTag: ["dns-module"], outboundTag: "proxy" },
             { port: "443", network: "udp", outboundTag: "block" },
-            { outboundTag: "direct", ip: ["geoip:private"] },
-            { outboundTag: "direct", domain: ["geosite:private"] },
+            { outboundTag: "direct",
+              ip: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8"] },
           ],
         },
         policy: { levels: {
