@@ -69,7 +69,10 @@ export function vlessToOutbound(link, tag, dialerProxy) {
     encryption: q.get("encryption") || "none",
   };
   if (q.get("flow")) settings.flow = q.get("flow");
-  return { tag, protocol: "vless", targetStrategy: "UseIPv4", settings, streamSettings: stream };
+  // Exit outbound: AsIs so domains resolve abroad, not via poisoned
+  // local DNS (phone has no YogaDNS). Front keeps UseIPv4 like PattN.
+  const targetStrategy = tag === "proxy" ? "AsIs" : "UseIPv4";
+  return { tag, protocol: "vless", targetStrategy, settings, streamSettings: stream };
 }
 
 export function buildSubscription(results, frontLink, perCountry = 2, geminiOnly = false, port = 10808) {
@@ -88,11 +91,11 @@ export function buildSubscription(results, frontLink, perCountry = 2, geminiOnly
         dns: {
           servers: [
             // Mirror manual PattN chain: 8.8.8.8 only for private domains,
-            // everything else via localhost (through the proxy). Without
+            // everything else via DoH through the proxy. "localhost"
             // the domains filter all DNS went direct and uploads stalled.
             { address: "8.8.8.8", domains: ["geosite:private"],
               skipFallback: true, finalQuery: true, tag: "direct-dns" },
-            "localhost",
+            "https://1.1.1.1/dns-query",
           ],
           serveStale: true, enableParallelQuery: true,
           disableFallbackIfMatch: true, queryStrategy: "UseIPv4", tag: "dns-module",
