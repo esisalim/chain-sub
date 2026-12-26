@@ -125,10 +125,18 @@ export function buildSubscription(results, frontLink, perCountry = 2, geminiOnly
             { outboundTag: "direct", domain: ["geosite:private"] },
           ],
         },
-        policy: { levels: {
-          "0": { uplinkOnly: 0, downlinkOnly: 0 },
-          "12": { connIdle: 12, uplinkOnly: 0, downlinkOnly: 0 },
-        } },
+        // stats so PattNG notification can show live speed.
+        stats: {},
+        policy: {
+          levels: {
+            "0": { uplinkOnly: 0, downlinkOnly: 0 },
+            "12": { connIdle: 12, uplinkOnly: 0, downlinkOnly: 0 },
+          },
+          system: {
+            statsInboundUplink: true, statsInboundDownlink: true,
+            statsOutboundUplink: true, statsOutboundDownlink: true,
+          },
+        },
       });
     });
   }
