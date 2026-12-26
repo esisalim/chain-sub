@@ -61,13 +61,15 @@ export function vlessToOutbound(link, tag, dialerProxy) {
   return { tag, protocol: "vless", settings, streamSettings: stream };
 }
 
-export function buildSubscription(results, frontLink, perCountry = 2) {
+export function buildSubscription(results, frontLink, perCountry = 2, geminiOnly = false) {
   const configs = [];
   for (const [country, entries] of Object.entries(results.countries || {})) {
-    entries.slice(0, perCountry).forEach((e, i) => {
+    const pool = geminiOnly ? entries.filter((e) => e.gemini || e.aistudio) : entries;
+    pool.slice(0, perCountry).forEach((e, i) => {
       const ms = e.ms ? ` ${e.ms}ms` : "";
+      const tag = e.gemini || e.aistudio ? "✨Gemini " : "";
       configs.push({
-        remarks: `${FLAGS[country] || "🌐"} ${country}-${i + 1}${ms}`,
+        remarks: `${tag}${FLAGS[country] || "🌐"} ${country}-${i + 1}${ms}`,
         log: { loglevel: "warning" },
         inbounds: [{
           tag: "socks", listen: "127.0.0.1", port: 10808, protocol: "socks",
@@ -114,7 +116,8 @@ export default {
       });
     }
     const per = Math.min(5, Math.max(1, Number(env.PER_COUNTRY || 2)));
-    const configs = buildSubscription(results, env.FRONT_LINK, per);
+    const geminiOnly = url.searchParams.get("gemini") === "1";
+    const configs = buildSubscription(results, env.FRONT_LINK, per, geminiOnly);
     return new Response(JSON.stringify(configs), {
       headers: {
         "content-type": "application/json; charset=utf-8",

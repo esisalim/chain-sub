@@ -23,6 +23,10 @@ FEED = ("https://raw.githubusercontent.com/Au1rxx/free-vpn-subscriptions"
         "/main/output/by-country/v2ray-base64-{code}.txt")
 XRAY = os.environ.get("XRAY_BIN", "./xray/xray")
 TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace"
+GEMINI_URL = "https://gemini.google.com/app"
+AISTUDIO_URL = "https://aistudio.google.com/"
+BLOCK_MARKERS = ("isn't available", "is not available", "not available in your",
+                 "unsupported region", "unusual traffic", "our systems have detected")
 PER_COUNTRY = int(os.environ.get("PER_COUNTRY", "2"))
 CANDIDATES = int(os.environ.get("CANDIDATES_PER_COUNTRY", "12"))
 TIMEOUT = 10
@@ -152,6 +156,26 @@ def direct_ip():
     return DIRECT_IP
 
 
+def probe_google(port, url, env):
+    """True if the exit IP can open the Google service (no region/IP block page)."""
+    try:
+        r = subprocess.run(
+            ["curl", "-sS", "-L", "--max-time", "8",
+             "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                   "(KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+             "-w", "\n%{http_code}", "--socks5-hostname", f"127.0.0.1:{port}", url],
+            capture_output=True, text=True, env=env)
+    except Exception:
+        return False
+    if r.returncode != 0:
+        return False
+    body, _, code = r.stdout.rpartition("\n")
+    if code.strip() not in ("200", "302", "303"):
+        return False
+    low = body.lower()
+    return not any(m in low for m in BLOCK_MARKERS)
+
+
 def test_one(item, idx):
     port = 18100 + idx
     cfg = {"log": {"loglevel": "warning"},
@@ -183,7 +207,9 @@ def test_one(item, idx):
             if d.get("ip") and d.get("ip") == direct_ip():
                 res["error"] = "direct_leak"
                 return res
-            res.update(ok=True, exit_ip=d.get("ip"), loc=d.get("loc"))
+            res.update(ok=True, exit_ip=d.get("ip"), loc=d.get("loc"),
+                       gemini=probe_google(port, GEMINI_URL, env),
+                       aistudio=probe_google(port, AISTUDIO_URL, env))
             want = {v: k for k, v in COUNTRIES.items()}.get(item["country"])
             res["loc_match"] = (want is None or d.get("loc") == want)
         else:
@@ -208,7 +234,7 @@ def select_best(results, per_country=PER_COUNTRY):
             by_country.setdefault(r["country"], []).append(r)
     selected = {}
     for country, lst in by_country.items():
-        lst.sort(key=lambda r: (not r.get("loc_match", True), r.get("ms", 999999)))
+        lst.sort(key=lambda r: (not r.get("gemini"), r.get("ms", 999999)))
         picks = []
         for r in lst:
             if all(host_of(r["link"]) != host_of(p["link"]) for p in picks):
@@ -222,7 +248,8 @@ def select_best(results, per_country=PER_COUNTRY):
                 picks.append(r)
         selected[country] = [
             {"link": p["link"], "ms": p.get("ms"), "exit_ip": p.get("exit_ip"),
-             "loc": p.get("loc")} for p in picks]
+             "loc": p.get("loc"), "gemini": bool(p.get("gemini")),
+             "aistudio": bool(p.get("aistudio"))} for p in picks]
     return selected
 
 
@@ -239,7 +266,9 @@ def main():
     for r in sorted(results, key=lambda r: (r["country"], not r["ok"], r.get("ms", 999999))):
         print(r["country"], host_of(r["link"]), "OK" if r["ok"] else "FAIL",
               r.get("ms", ""), r.get("loc", ""),
-              "" if r.get("loc_match", True) else "LOC_MISMATCH", flush=True)
+              "" if r.get("loc_match", True) else "LOC_MISMATCH",
+              "GEMINI" if r.get("gemini") else "",
+              "AISTUDIO" if r.get("aistudio") else "", flush=True)
     print(f"healthy {len(healthy)}/{len(results)}")
     selected = select_best(results)
     if not selected:
