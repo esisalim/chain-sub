@@ -31,10 +31,13 @@ export function vlessToOutbound(link, tag, dialerProxy) {
   if (security === "reality") {
     stream.realitySettings = {
       serverName: q.get("sni") || "",
-      fingerprint: q.get("fp") || "chrome",
+      // Manual chain uses chrome; feed links sometimes say "random",
+      // which made the front dial fail intermittently. Force chrome.
+      fingerprint: "chrome",
       publicKey: q.get("pbk") || "",
       shortId: q.get("sid") || "",
       spiderX: q.get("spx") || "",
+      mldsa65Verify: "",
       show: false,
     };
   } else if (security === "tls") {
