@@ -1,1 +1,136 @@
-{"countries":{},"generated_at":null,"healthy":0,"source":"https://ipspeed.info/free-vless-reality.php","source_updated":null,"tested":0}
+{
+ "generated_at": "2026-12-26T09:37:34Z",
+ "source": "Au1rxx/free-vpn-subscriptions by-country feeds",
+ "tested": 60,
+ "healthy": 60,
+ "countries": {
+  "Australia": [
+   {
+    "link": "vless://652c1a22-1b2a-42f0-8b01-16de5ca99da3@82.110.49.16:52014?flow=xtls-rprx-vision&fp=random&pbk=JUkCK2CiHZ92Em3r49FEwQ8HXflDOnPXYWnrSmDG22s&security=reality&sid=d4b7e8c1a9f2b3e5&sni=cloudflare.com&type=tcp#vless-2207880570",
+    "ms": 22,
+    "exit_ip": "20.42.42.215",
+    "loc": "US"
+   },
+   {
+    "link": "vless://652c1a22-1b2a-42f0-8b01-16de5ca99da3@155.117.215.16:52014?flow=xtls-rprx-vision&fp=random&pbk=JUkCK2CiHZ92Em3r49FEwQ8HXflDOnPXYWnrSmDG22s&security=reality&sid=d4b7e8c1a9f2b3e5&sni=cloudflare.com&type=tcp#vless-2207879760",
+    "ms": 25,
+    "exit_ip": "20.42.42.215",
+    "loc": "US"
+   }
+  ],
+  "Canada": [
+   {
+    "link": "vless://652c1a22-1b2a-42f0-8b01-16de5ca99da3@178.93.212.124:52014?flow=xtls-rprx-vision&fp=chrome&host=cloudflare.com&path=%2F&pbk=JUkCK2CiHZ92Em3r49FEwQ8HXflDOnPXYWnrSmDG22s&security=reality&sid=d4b7e8c1a9f2b3e5&sni=cloudflare.com&type=tcp#vless-2178133220",
+    "ms": 33,
+    "exit_ip": "20.42.42.215",
+    "loc": "US"
+   },
+   {
+    "link": "vless://652c1a22-1b2a-42f0-8b01-16de5ca99da3@178.93.212.133:52014?flow=xtls-rprx-vision&fp=chrome&host=cloudflare.com&path=%2F&pbk=JUkCK2CiHZ92Em3r49FEwQ8HXflDOnPXYWnrSmDG22s&security=reality&sid=d4b7e8c1a9f2b3e5&sni=cloudflare.com&type=tcp#vless-2204156646",
+    "ms": 45,
+    "exit_ip": "20.42.42.215",
+    "loc": "US"
+   }
+  ],
+  "Hong Kong": [
+   {
+    "link": "vless://652c1a22-1b2a-42f0-8b01-16de5ca99da3@151.247.44.16:52014?flow=xtls-rprx-vision&fp=chrome&path=%2F&pbk=JUkCK2CiHZ92Em3r49FEwQ8HXflDOnPXYWnrSmDG22s&security=reality&sid=d4b7e8c1a9f2b3e5&sni=cloudflare.com&type=tcp#vless-2178408779",
+    "ms": 23,
+    "exit_ip": "20.42.42.215",
+    "loc": "US"
+   },
+   {
+    "link": "vless://601cb3b6-a056-40cb-a8fe-90832111fca2@187.54.52.254:15670?flow=xtls-rprx-vision&fp=ios&host=www.lovelive-anime.jp&pbk=V-qxCxy3KTQMAPQiZm638mbZXVpxVw1VOCUDcvLdY3Q&security=reality&sid=d405e0cb146f67f2&sni=www.lovelive-anime.jp&type=raw#vless-2230249436",
+    "ms": 24,
+    "exit_ip": "20.42.42.215",
+    "loc": "US"
+   }
+  ],
+  "India": [
+   {
+    "link": "vless://6bdc8320-7eae-46fc-be08-f5f54e65dfc8@in.smrtai.top:443?fp=chrome&path=%2F&pbk=3LbVuwKpQv55GngyRhvGl9KyAHIDAgvJx_VRM5mUD2Q&security=reality&sid=6bdc8320&sni=www.cloudflare.com&type=raw#vless-2074696681",
+    "ms": 25,
+    "exit_ip": "20.42.42.215",
+    "loc": "US"
+   }
+  ],
+  "Japan": [
+   {
+    "link": "vless://7d68db13-75fc-4b2f-a2c6-e4923dc3d308@103.137.215.121:443?flow=xtls-rprx-vision&fp=chrome&pbk=Nc7wIydanjj4LtDZvMI6UKR5Tbt1Tl2RmCTPFVbR3EA&security=reality&sid=9de0781494911ff3&sni=www.apple.com&type=raw#vless-2166444290",
+    "ms": 25,
+    "exit_ip": "20.42.42.215",
+    "loc": "US"
+   },
+   {
+    "link": "vless://5ace207a-c6e5-4d76-9341-c0726e628fe1@177.3.88.104:46977?flow=xtls-rprx-vision&fp=chrome&pbk=RWTIBtxJhuppZnWJWtQqYNlAIwHGPJt5m52lLdMLBB0&security=reality&sni=www.amazon.com&type=raw#vless-2186961460",
+    "ms": 26,
+    "exit_ip": "20.42.42.215",
+    "loc": "US"
+   }
+  ],
+  "Mexico": [
+   {
+    "link": "vless://652c1a22-1b2a-42f0-8b01-16de5ca99da3@178.93.231.7:52014?flow=xtls-rprx-vision&fp=chrome&pbk=JUkCK2CiHZ92Em3r49FEwQ8HXflDOnPXYWnrSmDG22s&security=reality&sid=d4b7e8c1a9f2b3e5&sni=cloudflare.com&type=tcp#vless-2216334037",
+    "ms": 23,
+    "exit_ip": "20.42.42.215",
+    "loc": "US"
+   },
+   {
+    "link": "vless://652c1a22-1b2a-42f0-8b01-16de5ca99da3@178.93.231.16:52014?flow=xtls-rprx-vision&fp=chrome&pbk=JUkCK2CiHZ92Em3r49FEwQ8HXflDOnPXYWnrSmDG22s&security=reality&sid=d4b7e8c1a9f2b3e5&sni=cloudflare.com&type=tcp#vless-2224584798",
+    "ms": 28,
+    "exit_ip": "20.42.42.215",
+    "loc": "US"
+   }
+  ],
+  "Singapore": [
+   {
+    "link": "vless://652c1a22-1b2a-42f0-8b01-16de5ca99da3@149.88.106.72:52014?flow=xtls-rprx-vision&fp=chrome&host=%2F%3Ftelegram---marambashi---marambashi---marambashi---marambashi&pbk=JUkCK2CiHZ92Em3r49FEwQ8HXflDOnPXYWnrSmDG22s&security=reality&sid=d4b7e8c1a9f2b3e5&sni=cloudflare.com&type=tcp#vless-2096718618",
+    "ms": 24,
+    "exit_ip": "20.42.42.215",
+    "loc": "US"
+   },
+   {
+    "link": "vless://652c1a22-1b2a-42f0-8b01-16de5ca99da3@91.124.168.7:52014?flow=xtls-rprx-vision&fp=chrome&pbk=JUkCK2CiHZ92Em3r49FEwQ8HXflDOnPXYWnrSmDG22s&security=reality&sid=d4b7e8c1a9f2b3e5&sni=cloudflare.com&type=tcp#vless-2224584790",
+    "ms": 27,
+    "exit_ip": "20.42.42.215",
+    "loc": "US"
+   }
+  ],
+  "South Korea": [
+   {
+    "link": "vless://652c1a22-1b2a-42f0-8b01-16de5ca99da3@64.176.226.66:52014?flow=xtls-rprx-vision&fp=chrome&pbk=JUkCK2CiHZ92Em3r49FEwQ8HXflDOnPXYWnrSmDG22s&security=reality&sid=d4b7e8c1a9f2b3e5&sni=cloudflare.com&type=tcp#vless-2221417217",
+    "ms": 26,
+    "exit_ip": "20.42.42.215",
+    "loc": "US"
+   },
+   {
+    "link": "vless://a816c16c-e49c-4504-b57c-8b984ba79c65@203.227.191.97:443?alpn=networld_vpn-channel%40.networld_vpn-channel%40.networld_vpn-channel%40.networld_vpn-channel%40.networld_vpn-channel%40.networld_vpn-channel%40.networld_vpn-&flow=xtls-rprx-vision&fp=chrome&pbk=Q_N-kqitydYrE6X3Z4luYHH2YFpE1aIK8sd9hcOP03w&security=reality&sid=48a23b8e56c6a285&sni=www.apple.com&type=tcp#vless-2212872178",
+    "ms": 30,
+    "exit_ip": "20.42.42.215",
+    "loc": "US"
+   }
+  ],
+  "Thailand": [
+   {
+    "link": "vless://64f1b1f0-6544-41c0-9ebf-c57997383b63@119.59.98.52:443?fp=chrome&pbk=bmQbCKcwi4TgSEPMOd9q0mcsvHc50R9NS3IHpHJyq3A&security=reality&sid=a6d88500078b6e0e&sni=www.cloudflare.com&type=raw#vless-2221436363",
+    "ms": 23,
+    "exit_ip": "20.42.42.215",
+    "loc": "US"
+   }
+  ],
+  "United States": [
+   {
+    "link": "vless://652c1a22-1b2a-42f0-8b01-16de5ca99da3@176.126.192.7:52014?flow=xtls-rprx-vision&fp=chrome&path=%2F&pbk=JUkCK2CiHZ92Em3r49FEwQ8HXflDOnPXYWnrSmDG22s&security=reality&sid=d4b7e8c1a9f2b3e5&sni=cloudflare.com&type=tcp#vless-2189327151",
+    "ms": 24,
+    "exit_ip": "20.42.42.215",
+    "loc": "US"
+   },
+   {
+    "link": "vless://652c1a22-1b2a-42f0-8b01-16de5ca99da3@45.43.192.61:52014?flow=xtls-rprx-vision&fp=chrome&path=%2F&pbk=JUkCK2CiHZ92Em3r49FEwQ8HXflDOnPXYWnrSmDG22s&security=reality&sid=d4b7e8c1a9f2b3e5&sni=cloudflare.com&type=tcp#vless-2183401086",
+    "ms": 25,
+    "exit_ip": "20.42.42.215",
+    "loc": "US"
+   }
+  ]
+ }
+}
