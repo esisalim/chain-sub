@@ -1,0 +1,43 @@
+name: test-exits
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: test-exits
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Xray
+        run: |
+          mkdir -p xray
+          curl -fsSL -o xray.zip https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip
+          unzip -o -q xray.zip -d xray
+          chmod +x xray/xray
+          ./xray/xray version | head -1
+
+      - name: Fetch and direct-test exits
+        run: python3 tester.py
+
+      - name: Commit results
+        run: |
+          git config user.name "chain-sub-bot"
+          git config user.email "actions@github.com"
+          git add results.json
+          if git diff --cached --quiet; then
+            echo "results unchanged"
+          else
+            git commit -m "update healthy exits $(date -u +%FT%TZ)"
+            git push
+          fi
