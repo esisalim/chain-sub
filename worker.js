@@ -36,21 +36,25 @@ export function vlessToOutbound(link, tag, dialerProxy) {
     };
   } else if (security === "tls") {
     stream.tlsSettings = {
-      serverName: (q.get("sni") || q.get("host") || u.hostname).toLowerCase(),
+      // Preserve SNI case exactly as in the link (PattN does; DPI may care).
+      serverName: q.get("sni") || q.get("host") || u.hostname,
       fingerprint: q.get("fp") || "chrome",
     };
     if (q.get("alpn")) stream.tlsSettings.alpn = q.get("alpn").split(",");
   }
   if (net === "ws") {
-    stream.wsSettings = {
-      path: q.get("path") || "/",
-      headers: { Host: (q.get("host") || "").toLowerCase() },
-    };
+    const host = (q.get("host") || "").toLowerCase();
+    stream.wsSettings = { path: q.get("path") || "/", host, headers: { Host: host } };
   }
   if (net === "grpc") {
     stream.grpcSettings = { serviceName: q.get("serviceName") || "" };
   }
-  if (dialerProxy) stream.sockopt = { dialerProxy };
+  const sockopt = {};
+  if (dialerProxy) sockopt.dialerProxy = dialerProxy;
+  // PattNG/PattN dialMode (e.g. Decoy222...) lives in sockopt; dropping it
+  // breaks the front config in Iran.
+  if (q.get("dialMode")) sockopt.dialMode = q.get("dialMode");
+  if (Object.keys(sockopt).length) stream.sockopt = sockopt;
   const settings = {
     address: u.hostname,
     port: Number(u.port),
@@ -58,7 +62,7 @@ export function vlessToOutbound(link, tag, dialerProxy) {
     encryption: q.get("encryption") || "none",
   };
   if (q.get("flow")) settings.flow = q.get("flow");
-  return { tag, protocol: "vless", settings, streamSettings: stream };
+  return { tag, protocol: "vless", targetStrategy: "UseIPv4", settings, streamSettings: stream };
 }
 
 export function buildSubscription(results, frontLink, perCountry = 2, geminiOnly = false) {
@@ -71,19 +75,45 @@ export function buildSubscription(results, frontLink, perCountry = 2, geminiOnly
       configs.push({
         remarks: `${tag}${FLAGS[country] || "🌐"} ${country}-${i + 1}${ms}`,
         log: { loglevel: "warning" },
+        // DNS/routing/policy mirror the user's working PattN config.
         // PattNG/v2rayNG only parse a JSON subscription entry when it
         // contains inbounds + outbounds + routing keys.
-        routing: { domainStrategy: "AsIs", rules: [] },
+        dns: {
+          servers: [
+            { address: "8.8.8.8", domains: ["geosite:private"],
+              skipFallback: true, finalQuery: true, tag: "direct-dns" },
+            "localhost",
+          ],
+          serveStale: true, enableParallelQuery: true,
+          disableFallbackIfMatch: true, queryStrategy: "UseIPv4", tag: "dns-module",
+        },
         inbounds: [{
-          tag: "socks", listen: "127.0.0.1", port: 10808, protocol: "socks",
-          settings: { auth: "noauth", udp: true },
-          sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] },
+          tag: "socks", listen: "127.0.0.1", port: 10808, protocol: "mixed",
+          settings: { auth: "noauth", udp: true, allowTransparent: false },
+          sniffing: { enabled: true, destOverride: ["http", "tls", "quic"], routeOnly: false },
         }],
         outbounds: [
           vlessToOutbound(e.link, "proxy", "front"),
           vlessToOutbound(frontLink, "front"),
-          { tag: "direct", protocol: "freedom" },
+          { tag: "direct", protocol: "freedom",
+            streamSettings: { sockopt: { happyEyeballs: {
+              tryDelayMs: 300, prioritizeIPv6: false, interleave: 2, maxConcurrentTry: 20 } } } },
+          { tag: "block", protocol: "blackhole" },
         ],
+        routing: {
+          domainStrategy: "AsIs",
+          rules: [
+            { inboundTag: ["direct-dns"], outboundTag: "direct" },
+            { inboundTag: ["dns-module"], outboundTag: "proxy" },
+            { port: "443", network: "udp", outboundTag: "block" },
+            { outboundTag: "direct", ip: ["geoip:private"] },
+            { outboundTag: "direct", domain: ["geosite:private"] },
+          ],
+        },
+        policy: { levels: {
+          "0": { uplinkOnly: 0, downlinkOnly: 0 },
+          "12": { connIdle: 12, uplinkOnly: 0, downlinkOnly: 0 },
+        } },
       });
     });
   }
