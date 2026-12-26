@@ -22,8 +22,10 @@ const FLAGS = {
 export function vlessToOutbound(link, tag, dialerProxy) {
   const u = new URL(link);
   const q = u.searchParams;
-  // Keep transport name exactly as PattN does ("raw" stays "raw").
-  const net = q.get("type") || "tcp";
+  // PattN manual chain uses "raw" for Reality exits; feed links say
+  // "tcp". Mirror PattN exactly.
+  let net = q.get("type") || "tcp";
+  if (net === "tcp" && (q.get("security") || "") === "reality") net = "raw";
   const security = q.get("security") || "none";
   const stream = { network: net, security };
   if (security === "reality") {
