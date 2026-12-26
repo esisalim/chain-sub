@@ -111,7 +111,7 @@ def collect():
                 break
         print(f"{code} {country}: {len(raw)} reality candidates, testing {len(links)}",
               flush=True)
-        items += [{"country": country, "link": l} for l in links]
+        items += [{"country": country, "link": l, "source": "main"} for l in links]
     # Second source: CNT-Cafe (configs tested from inside Iran, plain links,
     # mixed protocols). Country is unknown up front; the detected exit
     # country relabels it during testing.
@@ -133,7 +133,7 @@ def collect():
                 break
         print(f"CNT-Cafe: {len(raw)} reality candidates, testing {len(extra)}",
               flush=True)
-        items += [{"country": "Unknown", "link": l} for l in extra]
+        items += [{"country": "Unknown", "link": l, "source": "cnt"} for l in extra]
     except Exception as e:
         print(f"CNT-Cafe skipped ({e})", flush=True)
     return items
@@ -211,7 +211,8 @@ def test_one(item, idx):
         json.dump(cfg, f)
     p = subprocess.Popen([XRAY, "run", "-c", path],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    res = {"country": item["country"], "link": item["link"], "ok": False}
+    res = {"country": item["country"], "link": item["link"], "ok": False,
+           "source": item.get("source", "main")}
     try:
         time.sleep(1.0)
         if p.poll() is not None:
@@ -273,7 +274,7 @@ def host_of(link):
 def select_best(results, per_country=PER_COUNTRY):
     by_country = {}
     for r in results:
-        if r["ok"] and r.get("loc_match", True):
+        if r["ok"] and r.get("loc_match", True) and r.get("source") != "cnt":
             by_country.setdefault(r["country"], []).append(r)
     selected = {}
     for country, lst in by_country.items():
@@ -314,6 +315,13 @@ def main():
               "AISTUDIO" if r.get("aistudio") else "", flush=True)
     print(f"healthy {len(healthy)}/{len(results)}")
     selected = select_best(results)
+    # CNT-Cafe configs are NOT chained: tested only, served plain.
+    plain = [{"country": r["country"], "link": r["link"], "ms": r.get("ms"),
+              "exit_ip": r.get("exit_ip"), "loc": r.get("loc"),
+              "gemini": bool(r.get("gemini")), "aistudio": bool(r.get("aistudio"))}
+             for r in sorted((r for r in results if r["ok"]
+                              and r.get("loc_match") and r.get("source") == "cnt"),
+                             key=lambda r: r.get("ms", 999999))[:5]]
     if not selected:
         print("ERROR: no healthy configs; keeping previous results.json")
         return 2
@@ -323,6 +331,7 @@ def main():
         "tested": len(results),
         "healthy": len(healthy),
         "countries": dict(sorted(selected.items())),
+        "plain": plain,
     }
     with open("results.json", "w") as f:
         json.dump(out, f, indent=1, ensure_ascii=False)

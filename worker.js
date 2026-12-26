@@ -22,8 +22,8 @@ const FLAGS = {
 export function vlessToOutbound(link, tag, dialerProxy) {
   const u = new URL(link);
   const q = u.searchParams;
-  let net = q.get("type") || "tcp";
-  if (net === "raw") net = "tcp";
+  // Keep transport name exactly as PattN does ("raw" stays "raw").
+  const net = q.get("type") || "tcp";
   const security = q.get("security") || "none";
   const stream = { network: net, security };
   if (security === "reality") {
@@ -32,7 +32,8 @@ export function vlessToOutbound(link, tag, dialerProxy) {
       fingerprint: q.get("fp") || "chrome",
       publicKey: q.get("pbk") || "",
       shortId: q.get("sid") || "",
-      spiderX: q.get("spx") || "/",
+      spiderX: q.get("spx") || "",
+      show: false,
     };
   } else if (security === "tls") {
     stream.tlsSettings = {
@@ -58,6 +59,7 @@ export function vlessToOutbound(link, tag, dialerProxy) {
   const settings = {
     address: u.hostname,
     port: Number(u.port),
+    email: "t@t.tt",
     id: decodeURIComponent(u.username),
     encryption: q.get("encryption") || "none",
   };
@@ -80,9 +82,11 @@ export function buildSubscription(results, frontLink, perCountry = 2, geminiOnly
         // contains inbounds + outbounds + routing keys.
         dns: {
           servers: [
-            // No geosite/geoip references: Windows PattN may lack the
-            // standard geo data files and the core then fails to start.
-            { address: "8.8.8.8", skipFallback: true, finalQuery: true, tag: "direct-dns" },
+            // Mirror manual PattN chain: 8.8.8.8 only for private domains,
+            // everything else via localhost (through the proxy). Without
+            // the domains filter all DNS went direct and uploads stalled.
+            { address: "8.8.8.8", domains: ["geosite:private"],
+              skipFallback: true, finalQuery: true, tag: "direct-dns" },
             "localhost",
           ],
           serveStale: true, enableParallelQuery: true,
@@ -109,8 +113,8 @@ export function buildSubscription(results, frontLink, perCountry = 2, geminiOnly
             { inboundTag: ["direct-dns"], outboundTag: "direct" },
             { inboundTag: ["dns-module"], outboundTag: "proxy" },
             { port: "443", network: "udp", outboundTag: "block" },
-            { outboundTag: "direct",
-              ip: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8"] },
+            { outboundTag: "direct", ip: ["geoip:private"] },
+            { outboundTag: "direct", domain: ["geosite:private"] },
           ],
         },
         policy: { levels: {
@@ -118,6 +122,25 @@ export function buildSubscription(results, frontLink, perCountry = 2, geminiOnly
           "12": { connIdle: 12, uplinkOnly: 0, downlinkOnly: 0 },
         } },
       });
+    });
+  }
+  // Plain (unchained) tested configs from the second source: single
+  // outbound, no front. Same template as chained entries.
+  const plainPool = (results.plain || [])
+    .filter((e) => !geminiOnly || e.gemini || e.aistudio);
+  if (plainPool.length && configs.length) {
+    const template = JSON.parse(JSON.stringify(configs[0]));
+    plainPool.forEach((e, i) => {
+      const ms = e.ms ? ` ${e.ms}ms` : "";
+      const tag = e.gemini || e.aistudio ? "✨Gemini " : "";
+      const cfg = JSON.parse(JSON.stringify(template));
+      cfg.remarks = `${tag}بدون چین ${FLAGS[e.country] || "🌐"} ${e.country}-${i + 1}${ms}`;
+      cfg.outbounds = [
+        vlessToOutbound(e.link, "proxy"),
+        template.outbounds[2],
+        template.outbounds[3],
+      ];
+      configs.push(cfg);
     });
   }
   return configs;
