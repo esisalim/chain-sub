@@ -221,8 +221,14 @@ def test_one(item, idx):
             except Exception:
                 pass
             res["geo"] = geo
-            res["loc_match"] = (want is None or
-                                (d.get("loc") == want and geo in (None, want)))
+            # Feed country labels are often wrong. Trust the detected
+            # country when both sources agree, and relabel to it.
+            if geo and d.get("loc") == geo and geo in COUNTRIES:
+                res["country"] = COUNTRIES[geo]
+                res["loc_match"] = True
+            else:
+                res["loc_match"] = (want is None or
+                                    (d.get("loc") == want and geo in (None, want)))
         else:
             res["error"] = f"curl_rc={r.returncode}"
         return res

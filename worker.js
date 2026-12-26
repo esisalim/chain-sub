@@ -44,7 +44,7 @@ export function vlessToOutbound(link, tag, dialerProxy) {
   }
   if (net === "ws") {
     const host = (q.get("host") || "").toLowerCase();
-    stream.wsSettings = { path: q.get("path") || "/", host, headers: { Host: host } };
+    stream.wsSettings = { path: q.get("path") || "/", host };
   }
   if (net === "grpc") {
     stream.grpcSettings = { serviceName: q.get("serviceName") || "" };
@@ -65,7 +65,7 @@ export function vlessToOutbound(link, tag, dialerProxy) {
   return { tag, protocol: "vless", targetStrategy: "UseIPv4", settings, streamSettings: stream };
 }
 
-export function buildSubscription(results, frontLink, perCountry = 2, geminiOnly = false) {
+export function buildSubscription(results, frontLink, perCountry = 2, geminiOnly = false, port = 10808) {
   const configs = [];
   for (const [country, entries] of Object.entries(results.countries || {})) {
     const pool = geminiOnly ? entries.filter((e) => e.gemini || e.aistudio) : entries;
@@ -89,7 +89,9 @@ export function buildSubscription(results, frontLink, perCountry = 2, geminiOnly
           disableFallbackIfMatch: true, queryStrategy: "UseIPv4", tag: "dns-module",
         },
         inbounds: [{
-          tag: "socks", listen: "127.0.0.1", port: 10808, protocol: "mixed",
+          // PattNG expects 10808; Windows PattN expects its own mixed
+          // port (10807) — pass &port=10807 in the Windows sub link.
+          tag: "socks", listen: "127.0.0.1", port, protocol: "mixed",
           settings: { auth: "noauth", udp: true, allowTransparent: false },
           sniffing: { enabled: true, destOverride: ["http", "tls", "quic"], routeOnly: false },
         }],
@@ -151,7 +153,9 @@ export default {
     }
     const per = Math.min(5, Math.max(1, Number(env.PER_COUNTRY || 2)));
     const geminiOnly = url.searchParams.get("gemini") === "1";
-    const configs = buildSubscription(results, env.FRONT_LINK, per, geminiOnly);
+    const portRaw = parseInt(url.searchParams.get("port") || "10808", 10);
+    const port = portRaw >= 1024 && portRaw <= 65535 ? portRaw : 10808;
+    const configs = buildSubscription(results, env.FRONT_LINK, per, geminiOnly, port);
     // PattNG decides the format by the .json URL suffix and text/plain body,
     // like the Serverless-for-Iran subscription it can parse.
     return new Response(JSON.stringify(configs, null, 2), {
