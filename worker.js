@@ -95,7 +95,7 @@ function tokenOk(url, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname !== "/sub" && url.pathname !== "/health") {
+    if (!["/sub", "/sub.json", "/health"].includes(url.pathname)) {
       return new Response("not found", { status: 404 });
     }
     if (!tokenOk(url, env)) return new Response("forbidden", { status: 403 });
@@ -118,9 +118,11 @@ export default {
     const per = Math.min(5, Math.max(1, Number(env.PER_COUNTRY || 2)));
     const geminiOnly = url.searchParams.get("gemini") === "1";
     const configs = buildSubscription(results, env.FRONT_LINK, per, geminiOnly);
-    return new Response(JSON.stringify(configs), {
+    // PattNG decides the format by the .json URL suffix and text/plain body,
+    // like the Serverless-for-Iran subscription it can parse.
+    return new Response(JSON.stringify(configs, null, 2), {
       headers: {
-        "content-type": "application/json; charset=utf-8",
+        "content-type": "text/plain; charset=utf-8",
         "cache-control": "no-store",
         "profile-update-interval": "1",
       },
