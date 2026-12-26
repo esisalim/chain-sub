@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Fetch ipspeed.info Reality exits, direct-test each with Xray, keep best per country.
+"""Fetch per-country Reality exits, direct-test each with Xray, keep best per country.
 
+Source: Au1rxx/free-vpn-subscriptions by-country feeds (hourly, HTTP-verified).
+ipspeed.info returns 403 to GitHub Actions runners, so it is not used.
 Runs on GitHub Actions (public repo). No user secrets involved: the front
 config never enters this repo; only public exit configs are tested and the
 healthy ones are written to results.json for the Cloudflare Worker to chain.
 """
-import html as htmlmod
+import base64
 import json
 import os
 import re
@@ -17,58 +19,42 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
-SOURCE_URL = os.environ.get("SOURCE_URL", "https://ipspeed.info/free-vless-reality.php")
+FEED = ("https://raw.githubusercontent.com/Au1rxx/free-vpn-subscriptions"
+        "/main/output/by-country/v2ray-base64-{code}.txt")
 XRAY = os.environ.get("XRAY_BIN", "./xray/xray")
 TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace"
 PER_COUNTRY = int(os.environ.get("PER_COUNTRY", "2"))
+CANDIDATES = int(os.environ.get("CANDIDATES_PER_COUNTRY", "12"))
 TIMEOUT = 10
 
-COUNTRIES = [
-    "United Arab Emirates", "United Kingdom", "United States", "South Korea",
-    "Czech Republic", "Hong Kong", "Netherlands", "Singapore", "Australia",
-    "Thailand", "Germany", "Finland", "France", "Canada", "Poland", "Sweden",
-    "Turkey", "Japan", "India", "Mexico", "Spain", "Italy", "Brazil",
-    "Russia", "Ukraine", "Romania", "Bulgaria", "Lithuania", "Latvia",
-    "Estonia", "Austria", "Belgium", "Denmark", "Norway", "Ireland",
-    "Portugal", "Greece", "Hungary", "Slovakia", "Croatia", "Serbia",
-    "Indonesia", "Malaysia", "Vietnam", "Philippines", "Taiwan", "China",
-    "Argentina", "Chile", "Colombia", "Peru", "Egypt", "Nigeria",
-    "South Africa", "Israel", "Kazakhstan", "Georgia", "Armenia",
-    "Azerbaijan", "Moldova", "Belarus", "Iceland", "Luxembourg",
-    "Switzerland", "New Zealand",
-]
-COUNTRY_CODE = {
-    "Australia": "AU", "Canada": "CA", "Hong Kong": "HK", "India": "IN",
-    "Japan": "JP", "South Korea": "KR", "Mexico": "MX", "Singapore": "SG",
-    "Thailand": "TH", "United States": "US", "United Kingdom": "GB",
-    "Germany": "DE", "France": "FR", "Netherlands": "NL", "Finland": "FI",
-    "Sweden": "SE", "Poland": "PL", "Turkey": "TR",
-    "United Arab Emirates": "AE",
+COUNTRIES = {
+    "US": "United States", "CA": "Canada", "GB": "United Kingdom",
+    "DE": "Germany", "NL": "Netherlands", "FR": "France", "FI": "Finland",
+    "SE": "Sweden", "PL": "Poland", "CH": "Switzerland", "AT": "Austria",
+    "CZ": "Czech Republic", "JP": "Japan", "KR": "South Korea",
+    "SG": "Singapore", "HK": "Hong Kong", "AU": "Australia",
+    "TH": "Thailand", "IN": "India", "MX": "Mexico",
+    "AE": "United Arab Emirates", "TR": "Turkey", "TW": "Taiwan",
+    "MY": "Malaysia", "VN": "Vietnam",
 }
 LINK_RE = re.compile(r"vless://[^\s\"'<>\\]+")
 
 
-def fetch_page(url):
-    req = urllib.request.Request(url, headers={
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                      "AppleWebKit/537.36 (KHTML, like Gecko) "
-                      "Chrome/131.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml",
-        "Accept-Language": "en-US,en;q=0.9",
-    })
-    last = None
-    for attempt in range(3):
-        try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                body = r.read().decode("utf-8", "replace")
-            if "Just a moment" in body or "cf_chl" in body or "challenge-platform" in body:
-                raise RuntimeError("Cloudflare challenge page returned instead of the table")
-            return body
-        except Exception as e:  # noqa: BLE001 - report and retry
-            last = e
-            print(f"fetch attempt {attempt + 1} failed: {e}", flush=True)
-            time.sleep(5)
-    raise RuntimeError(f"could not fetch source page: {last}")
+def fetch_text(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "chain-sub-tester/1.0"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def decode_feed(text):
+    """Feed is base64 of newline-separated links; tolerate plain text too."""
+    text = text.strip()
+    if "vless://" in text:
+        return text
+    try:
+        return base64.b64decode(text + "=" * (-len(text) % 4)).decode("utf-8", "replace")
+    except Exception:
+        return text
 
 
 def valid_link(link):
@@ -80,46 +66,48 @@ def valid_link(link):
     except ValueError:
         return False
     return bool(u.hostname and u.port and u.username
-                and q.get("security") == "reality" and q.get("pbk"))
+                and q.get("security") == "reality" and q.get("pbk")
+                and q.get("type", "tcp") in ("tcp", "raw")
+                and q.get("encryption", "none") in ("none", ""))
 
 
-def find_country(text):
-    for name in COUNTRIES:  # longest names first
-        if re.search(r"\b" + re.escape(name) + r"\b", text):
-            return name
-    return None
+def candidate_score(link):
+    u = urllib.parse.urlparse(link)
+    q = dict(urllib.parse.parse_qsl(u.query))
+    score = 0
+    if u.port == 443:
+        score += 3
+    if q.get("flow") == "xtls-rprx-vision":
+        score += 2
+    if q.get("fp") == "chrome":
+        score += 1
+    if re.fullmatch(r"[0-9.]+", u.hostname or ""):
+        score += 1  # IP form avoids DNS surprises behind the chain
+    return -score
 
 
-def parse_page(page):
-    """Return [{'country':..., 'link':...}] deduplicated."""
-    page = htmlmod.unescape(page)
-    items, seen = [], set()
-
-    def add(country, link):
-        link = link.rstrip(").,;")
-        if country and link not in seen and valid_link(link):
-            seen.add(link)
-            items.append({"country": country, "link": link})
-
-    # Primary: table rows, country cell precedes the link cell.
-    for row in re.split(r"<tr[\s>]", page, flags=re.I)[1:]:
-        text = re.sub(r"<[^>]+>", " ", row)
-        country = find_country(text)
-        for link in LINK_RE.findall(row):
-            add(country, link)
-    if len(items) >= 5:
-        return items
-    # Fallback: nearest preceding country name for each link in the document.
-    items, seen = [], set()
-    for m in LINK_RE.finditer(page):
-        window = re.sub(r"<[^>]+>", " ", page[max(0, m.start() - 2000):m.start()])
-        country = None
-        best = -1
-        for name in COUNTRIES:
-            pos = window.rfind(name)
-            if pos > best:
-                best, country = pos, name
-        add(country, m.group(0))
+def collect():
+    items = []
+    for code, country in COUNTRIES.items():
+        try:
+            text = decode_feed(fetch_text(FEED.format(code=code)))
+        except Exception as e:  # country file may not exist in this snapshot
+            print(f"{code}: feed skipped ({e})", flush=True)
+            continue
+        links, seen_hosts = [], set()
+        raw = [l.rstrip(").,;") for l in LINK_RE.findall(text)]
+        raw = [l for l in dict.fromkeys(raw) if valid_link(l)]
+        raw.sort(key=candidate_score)
+        for link in raw:  # distinct hosts first
+            host = urllib.parse.urlparse(link).hostname
+            if host not in seen_hosts:
+                seen_hosts.add(host)
+                links.append(link)
+            if len(links) >= CANDIDATES:
+                break
+        print(f"{code} {country}: {len(raw)} reality candidates, testing {len(links)}",
+              flush=True)
+        items += [{"country": country, "link": l} for l in links]
     return items
 
 
@@ -129,23 +117,13 @@ def outbound(url, tag):
     net = q.get("type", "tcp")
     if net == "raw":
         net = "tcp"
-    stream = {"network": net, "security": q.get("security", "reality")}
-    if stream["security"] == "reality":
-        stream["realitySettings"] = {
-            "serverName": q.get("sni", ""), "fingerprint": q.get("fp", "chrome"),
-            "publicKey": q.get("pbk", ""), "shortId": q.get("sid", ""),
-            "spiderX": q.get("spx", "/"),
-        }
-    elif stream["security"] == "tls":
-        stream["tlsSettings"] = {"serverName": q.get("sni", q.get("host", "")),
-                                 "fingerprint": q.get("fp", "chrome")}
-        if q.get("alpn"):
-            stream["tlsSettings"]["alpn"] = q["alpn"].split(",")
-    if net == "ws":
-        stream["wsSettings"] = {"path": q.get("path", "/"),
-                                "headers": {"Host": q.get("host", "")}}
-    if net == "grpc":
-        stream["grpcSettings"] = {"serviceName": q.get("serviceName", "")}
+    stream = {"network": net, "security": "reality",
+              "realitySettings": {
+                  "serverName": q.get("sni", ""),
+                  "fingerprint": q.get("fp", "chrome"),
+                  "publicKey": q.get("pbk", ""),
+                  "shortId": q.get("sid", ""),
+                  "spiderX": q.get("spx", "/")}}
     return {"tag": tag, "protocol": "vless",
             "settings": {"address": u.hostname, "port": u.port, "id": u.username,
                          "encryption": q.get("encryption", "none"),
@@ -178,7 +156,7 @@ def test_one(item, idx):
         if r.returncode == 0 and "ip=" in r.stdout:
             d = dict(l.split("=", 1) for l in r.stdout.strip().splitlines() if "=" in l)
             res.update(ok=True, exit_ip=d.get("ip"), loc=d.get("loc"))
-            want = COUNTRY_CODE.get(item["country"])
+            want = {v: k for k, v in COUNTRIES.items()}.get(item["country"])
             res["loc_match"] = (want is None or d.get("loc") == want)
         else:
             res["error"] = f"curl_rc={r.returncode}"
@@ -196,7 +174,6 @@ def host_of(link):
 
 
 def select_best(results, per_country=PER_COUNTRY):
-    """Best healthy per country: location match first, then latency, diverse hosts."""
     by_country = {}
     for r in results:
         if r["ok"]:
@@ -205,12 +182,12 @@ def select_best(results, per_country=PER_COUNTRY):
     for country, lst in by_country.items():
         lst.sort(key=lambda r: (not r.get("loc_match", True), r.get("ms", 999999)))
         picks = []
-        for r in lst:  # first pass: distinct hosts
+        for r in lst:
             if all(host_of(r["link"]) != host_of(p["link"]) for p in picks):
                 picks.append(r)
             if len(picks) >= per_country:
                 break
-        for r in lst:  # fill if needed
+        for r in lst:
             if len(picks) >= per_country:
                 break
             if r not in picks:
@@ -222,14 +199,10 @@ def select_best(results, per_country=PER_COUNTRY):
 
 
 def main():
-    page = fetch_page(SOURCE_URL)
-    m = re.search(r"Updated:\s*(?:<[^>]+>)*\s*([0-9:]+)\s*(?:<[^>]+>)*\s*[–-]\s*"
-                  r"(?:<[^>]+>)*\s*([0-9-]+)", page)
-    source_updated = f"{m.group(2)} {m.group(1)} UTC" if m else None
-    items = parse_page(page)
-    print(f"source_updated={source_updated} parsed_unique={len(items)}", flush=True)
+    items = collect()
+    print(f"total candidates to test: {len(items)}", flush=True)
     if not items:
-        print("ERROR: no valid Reality links parsed; keeping previous results.json")
+        print("ERROR: no candidates collected; keeping previous results.json")
         return 2
     with ThreadPoolExecutor(max_workers=10) as ex:
         results = list(ex.map(lambda a: test_one(a[1], a[0]), enumerate(items)))
@@ -245,8 +218,7 @@ def main():
         return 2
     out = {
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "source": SOURCE_URL,
-        "source_updated": source_updated,
+        "source": "Au1rxx/free-vpn-subscriptions by-country feeds",
         "tested": len(results),
         "healthy": len(healthy),
         "countries": dict(sorted(selected.items())),
