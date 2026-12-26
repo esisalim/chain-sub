@@ -112,6 +112,30 @@ def collect():
         print(f"{code} {country}: {len(raw)} reality candidates, testing {len(links)}",
               flush=True)
         items += [{"country": country, "link": l} for l in links]
+    # Second source: CNT-Cafe (configs tested from inside Iran, plain links,
+    # mixed protocols). Country is unknown up front; the detected exit
+    # country relabels it during testing.
+    try:
+        text = decode_feed(fetch_text(
+            "https://raw.githubusercontent.com/CNT-Cafe/Public-Configs/main/"
+            "%E2%9C%A7%20Public%20Configs"))
+        seen = {urllib.parse.urlparse(i["link"]).hostname for i in items}
+        raw = [l.rstrip(").,;") for l in LINK_RE.findall(text)]
+        raw = [l for l in dict.fromkeys(raw) if valid_link(l)]
+        raw.sort(key=candidate_score)
+        extra = []
+        for link in raw:
+            host = urllib.parse.urlparse(link).hostname
+            if host not in seen:
+                seen.add(host)
+                extra.append(link)
+            if len(extra) >= 5:
+                break
+        print(f"CNT-Cafe: {len(raw)} reality candidates, testing {len(extra)}",
+              flush=True)
+        items += [{"country": "Unknown", "link": l} for l in extra]
+    except Exception as e:
+        print(f"CNT-Cafe skipped ({e})", flush=True)
     return items
 
 
@@ -227,8 +251,10 @@ def test_one(item, idx):
                 res["country"] = COUNTRIES[geo]
                 res["loc_match"] = True
             else:
-                res["loc_match"] = (want is None or
-                                    (d.get("loc") == want and geo in (None, want)))
+                # Unknown-country candidates (second source) only pass when
+                # both geo sources agreed above and relabeled them.
+                res["loc_match"] = (want is not None and d.get("loc") == want
+                                    and geo in (None, want))
         else:
             res["error"] = f"curl_rc={r.returncode}"
         return res
