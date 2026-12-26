@@ -71,6 +71,9 @@ export function buildSubscription(results, frontLink, perCountry = 2, geminiOnly
       configs.push({
         remarks: `${tag}${FLAGS[country] || "🌐"} ${country}-${i + 1}${ms}`,
         log: { loglevel: "warning" },
+        // PattNG/v2rayNG only parse a JSON subscription entry when it
+        // contains inbounds + outbounds + routing keys.
+        routing: { domainStrategy: "AsIs", rules: [] },
         inbounds: [{
           tag: "socks", listen: "127.0.0.1", port: 10808, protocol: "socks",
           settings: { auth: "noauth", udp: true },
