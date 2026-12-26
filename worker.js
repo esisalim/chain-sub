@@ -151,7 +151,7 @@ export function buildSubscription(results, frontLink, perCountry = 2, geminiOnly
       const ms = e.ms ? ` ${e.ms}ms` : "";
       const tag = e.gemini || e.aistudio ? "✨Gemini " : "";
       const cfg = JSON.parse(JSON.stringify(template));
-      cfg.remarks = `${tag}${FLAGS[e.country] || "🌐"} ${e.country}-CNT${ms}`;
+      cfg.remarks = `${tag}${FLAGS[e.country] || "🌐"} ${e.country}-CNT${i + 1}${ms}`;
       cfg.outbounds = [
         vlessToOutbound(e.link, "proxy", "front"),
         template.outbounds[1],
@@ -199,7 +199,7 @@ export default {
     const configs = buildSubscription(results, env.FRONT_LINK, per, geminiOnly, port);
     // PattNG decides the format by the .json URL suffix and text/plain body,
     // like the Serverless-for-Iran subscription it can parse.
-    return new Response(JSON.stringify(configs, null, 2), {
+    return new Response(JSON.stringify(configs), {
       headers: {
         "content-type": "text/plain; charset=utf-8",
         "cache-control": "no-store",
