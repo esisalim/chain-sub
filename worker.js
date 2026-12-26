@@ -133,15 +133,16 @@ export function buildSubscription(results, frontLink, perCountry = 2, geminiOnly
             "12": { connIdle: 12, uplinkOnly: 0, downlinkOnly: 0 },
           },
           system: {
-            statsInboundUplink: true, statsInboundDownlink: true,
+            // Outbound only: inbound stats made PattNG show
+            // upload/download swapped.
             statsOutboundUplink: true, statsOutboundDownlink: true,
           },
         },
       });
     });
   }
-  // Plain (unchained) tested configs from the second source: single
-  // outbound, no front. Same template as chained entries.
+  // Second-source (CNT-Cafe) configs: direct Reality is blocked from
+  // Iran, so chain them behind the front like the main source.
   const plainPool = (results.plain || [])
     .filter((e) => !geminiOnly || e.gemini || e.aistudio);
   if (plainPool.length && configs.length) {
@@ -150,9 +151,10 @@ export function buildSubscription(results, frontLink, perCountry = 2, geminiOnly
       const ms = e.ms ? ` ${e.ms}ms` : "";
       const tag = e.gemini || e.aistudio ? "✨Gemini " : "";
       const cfg = JSON.parse(JSON.stringify(template));
-      cfg.remarks = `${tag}بدون چین ${FLAGS[e.country] || "🌐"} ${e.country}-${i + 1}${ms}`;
+      cfg.remarks = `${tag}${FLAGS[e.country] || "🌐"} ${e.country}-CNT${ms}`;
       cfg.outbounds = [
-        vlessToOutbound(e.link, "proxy"),
+        vlessToOutbound(e.link, "proxy", "front"),
+        template.outbounds[1],
         template.outbounds[2],
         template.outbounds[3],
       ];
