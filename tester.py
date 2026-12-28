@@ -136,6 +136,42 @@ def collect():
         items += [{"country": "Unknown", "link": l, "source": "cnt"} for l in extra]
     except Exception as e:
         print(f"CNT-Cafe skipped ({e})", flush=True)
+    # Extra Japan candidates from other GitHub sources, so the sub carries
+    # several distinct Japan exits (Muse video is region-sensitive).
+    extra_sources = [
+        ("morpheusadam",
+         "https://raw.githubusercontent.com/morpheusadam/v2ray-config"
+         "/main/subs/bundles/verified.txt", True),
+        ("Argh73",
+         "https://raw.githubusercontent.com/Argh73/VpnConfigCollector"
+         "/main/Splitted-By-Country/Japan.txt", False),
+    ]
+    seen = {urllib.parse.urlparse(i["link"]).hostname for i in items}
+    for name, url, filter_japan in extra_sources:
+        try:
+            text = decode_feed(fetch_text(url))
+            raw = [l.rstrip(").,;") for l in LINK_RE.findall(text)]
+            raw = [l for l in dict.fromkeys(raw) if valid_link(l)]
+            if filter_japan:
+                raw = [l for l in raw if re.search(
+                    r"japan|\bJP\b|🇯🇵",
+                    urllib.parse.unquote(urllib.parse.urlparse(l).fragment),
+                    re.I)]
+            raw.sort(key=candidate_score)
+            extra = []
+            for link in raw:
+                host = urllib.parse.urlparse(link).hostname
+                if host not in seen:
+                    seen.add(host)
+                    extra.append(link)
+                if len(extra) >= 12:
+                    break
+            print(f"{name} Japan: {len(raw)} reality candidates, "
+                  f"testing {len(extra)}", flush=True)
+            items += [{"country": "Japan", "link": l, "source": "extra"}
+                      for l in extra]
+        except Exception as e:
+            print(f"{name} Japan skipped ({e})", flush=True)
     return items
 
 
@@ -200,6 +236,38 @@ def probe_google(port, url, env):
     return not any(m in low for m in BLOCK_MARKERS)
 
 
+def probe_youtube_loc(port, env):
+    """Country YouTube/Google thinks this exit IP is in (GL code)."""
+    try:
+        r = subprocess.run(
+            ["curl", "-sS", "--max-time", "10",
+             "--socks5-hostname", f"127.0.0.1:{port}",
+             "https://www.youtube.com/"],
+            capture_output=True, text=True, env=env)
+    except Exception:
+        return None
+    m = re.search(r'"GL":"([A-Z]{2})"', r.stdout) or \
+        re.search(r'"countryCode":"([A-Z]{2})"', r.stdout)
+    return m.group(1) if m else None
+
+
+def probe_binance(port, env):
+    """True if Binance serves this exit, False if region-blocked."""
+    try:
+        r = subprocess.run(
+            ["curl", "-sS", "--max-time", "10", "-w", "\n%{http_code}",
+             "--socks5-hostname", f"127.0.0.1:{port}",
+             "https://www.binance.com/en"],
+            capture_output=True, text=True, env=env)
+    except Exception:
+        return None
+    body, _, code = r.stdout.rpartition("\n")
+    low = body.lower()
+    if code.strip() == "451" or "restricted" in low and "binance" in low:
+        return False
+    return code.strip() in ("200", "302", "303")
+
+
 def test_one(item, idx):
     port = 18100 + idx
     cfg = {"log": {"loglevel": "warning"},
@@ -234,7 +302,9 @@ def test_one(item, idx):
                 return res
             res.update(ok=True, exit_ip=d.get("ip"), loc=d.get("loc"),
                        gemini=probe_google(port, GEMINI_URL, env),
-                       aistudio=probe_google(port, AISTUDIO_URL, env))
+                       aistudio=probe_google(port, AISTUDIO_URL, env),
+                       yt_loc=probe_youtube_loc(port, env),
+                       binance=probe_binance(port, env))
             want = {v: k for k, v in COUNTRIES.items()}.get(item["country"])
             # Second geo source: Cloudflare loc and client geo DBs disagree
             # sometimes (an "Australia" exit showed as BD in PattNG).
@@ -279,21 +349,24 @@ def select_best(results, per_country=PER_COUNTRY):
     selected = {}
     for country, lst in by_country.items():
         lst.sort(key=lambda r: (not r.get("gemini"), r.get("ms", 999999)))
+        limit = {"Japan": 6, "Australia": 4}.get(country, per_country)
         picks = []
         for r in lst:
             if all(host_of(r["link"]) != host_of(p["link"]) for p in picks):
                 picks.append(r)
-            if len(picks) >= per_country:
+            if len(picks) >= limit:
                 break
         for r in lst:
-            if len(picks) >= per_country:
+            if len(picks) >= limit:
                 break
             if r not in picks:
                 picks.append(r)
         selected[country] = [
             {"link": p["link"], "ms": p.get("ms"), "exit_ip": p.get("exit_ip"),
              "loc": p.get("loc"), "gemini": bool(p.get("gemini")),
-             "aistudio": bool(p.get("aistudio"))} for p in picks]
+             "aistudio": bool(p.get("aistudio")),
+             "yt_loc": p.get("yt_loc"),
+             "binance": p.get("binance")} for p in picks]
     return selected
 
 
@@ -318,7 +391,8 @@ def main():
     # CNT-Cafe configs are NOT chained: tested only, served plain.
     plain = [{"country": r["country"], "link": r["link"], "ms": r.get("ms"),
               "exit_ip": r.get("exit_ip"), "loc": r.get("loc"),
-              "gemini": bool(r.get("gemini")), "aistudio": bool(r.get("aistudio"))}
+              "gemini": bool(r.get("gemini")), "aistudio": bool(r.get("aistudio")),
+              "yt_loc": r.get("yt_loc"), "binance": r.get("binance")}
              for r in sorted((r for r in results if r["ok"]
                               and r.get("loc_match") and r.get("source") == "cnt"),
                              key=lambda r: r.get("ms", 999999))[:5]]
