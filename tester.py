@@ -129,7 +129,7 @@ def collect():
             if host not in seen:
                 seen.add(host)
                 extra.append(link)
-            if len(extra) >= 5:
+            if len(extra) >= 60:
                 break
         print(f"CNT-Cafe: {len(raw)} reality candidates, testing {len(extra)}",
               flush=True)
@@ -142,6 +142,9 @@ def collect():
         ("morpheusadam",
          "https://raw.githubusercontent.com/morpheusadam/v2ray-config"
          "/main/subs/bundles/verified.txt", True),
+        ("kamaji",
+         "https://raw.githubusercontent.com/shabane/kamaji/master/hub/JP.txt",
+         False),
         ("Argh73",
          "https://raw.githubusercontent.com/Argh73/VpnConfigCollector"
          "/main/Splitted-By-Country/Japan.txt", False),
@@ -349,7 +352,7 @@ def select_best(results, per_country=PER_COUNTRY):
     selected = {}
     for country, lst in by_country.items():
         lst.sort(key=lambda r: (not r.get("gemini"), r.get("ms", 999999)))
-        limit = {"Japan": 6, "Australia": 4}.get(country, per_country)
+        limit = 999 if country in ("Japan", "Australia") else per_country
         picks = []
         for r in lst:
             if all(host_of(r["link"]) != host_of(p["link"]) for p in picks):
@@ -394,8 +397,9 @@ def main():
               "gemini": bool(r.get("gemini")), "aistudio": bool(r.get("aistudio")),
               "yt_loc": r.get("yt_loc"), "binance": r.get("binance")}
              for r in sorted((r for r in results if r["ok"]
-                              and r.get("loc_match") and r.get("source") == "cnt"),
-                             key=lambda r: r.get("ms", 999999))[:5]]
+                              and r.get("loc_match") and r.get("source") == "cnt"
+                              and r.get("loc") in ("JP", "AU")),
+                             key=lambda r: r.get("ms", 999999))]
     if not selected:
         print("ERROR: no healthy configs; keeping previous results.json")
         return 2
