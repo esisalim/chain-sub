@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Fetch per-country Reality exits, direct-test each with Xray, keep best per country.
+"""Fetch per-country Reality + WS/gRPC/xHTTP+TLS exits, direct-test each with Xray.
 
-Source: Au1rxx/free-vpn-subscriptions by-country feeds (hourly, HTTP-verified).
-ipspeed.info returns 403 to GitHub Actions runners, so it is not used.
+Sources:
+- Au1rxx/free-vpn-subscriptions by-country feeds (Reality + VLESS/VMess WS+TLS)
+- Argh73/VpnConfigCollector by-country feeds (VLESS/VMess WS+TLS + extra Japan Reality)
+- CNT-Cafe & kamaji & morpheusadam (extra Reality)
+
 Runs on GitHub Actions (public repo). No user secrets involved: the front
 config never enters this repo; only public exit configs are tested and the
-healthy ones are written to results.json for the Cloudflare Worker to chain.
+healthy ones are written to results.json for the Cloudflare Worker / local PC
+service to chain.
 """
 import base64
 import json
@@ -21,6 +25,8 @@ from datetime import datetime, timezone
 
 FEED = ("https://raw.githubusercontent.com/Au1rxx/free-vpn-subscriptions"
         "/main/output/by-country/v2ray-base64-{code}.txt")
+ARGH73_FEED = ("https://raw.githubusercontent.com/Argh73/VpnConfigCollector"
+               "/main/Splitted-By-Country/{country_enc}.txt")
 XRAY = os.environ.get("XRAY_BIN", "./xray/xray")
 TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace"
 GEMINI_URL = "https://gemini.google.com/app"
@@ -29,6 +35,8 @@ BLOCK_MARKERS = ("isn't available", "is not available", "not available in your",
                  "unsupported region", "unusual traffic", "our systems have detected")
 PER_COUNTRY = int(os.environ.get("PER_COUNTRY", "2"))
 CANDIDATES = int(os.environ.get("CANDIDATES_PER_COUNTRY", "12"))
+WS_CANDIDATES = int(os.environ.get("WS_CANDIDATES_PER_COUNTRY", "6"))
+WS_CANDIDATES_PRIORITY = int(os.environ.get("WS_CANDIDATES_PRIORITY", "25"))
 TIMEOUT = 10
 
 COUNTRIES = {
@@ -41,11 +49,14 @@ COUNTRIES = {
     "AE": "United Arab Emirates", "TR": "Turkey", "TW": "Taiwan",
     "MY": "Malaysia", "VN": "Vietnam",
 }
-LINK_RE = re.compile(r"vless://[^\s\"'<>\\]+")
+PRIORITY_COUNTRIES = ("Japan", "Australia")
+VLESS_RE = re.compile(r"vless://[^\s\"'<>\\]+")
+VMESS_RE = re.compile(r"vmess://[A-Za-z0-9+/=_-]+")
+CF_CDN_RE = re.compile(r"^(104\.(1[6-9]|2[0-9]|3[01])\.|172\.6[4-9]\.|172\.7[01]\.|188\.114\.)")
 
 
-def fetch_text(url, timeout=30):
-    req = urllib.request.Request(url, headers={"User-Agent": "chain-sub-tester/1.0"})
+def fetch_text(url, timeout=20):
+    req = urllib.request.Request(url, headers={"User-Agent": "chain-sub-tester/1.1"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read().decode("utf-8", "replace")
 
@@ -53,12 +64,27 @@ def fetch_text(url, timeout=30):
 def decode_feed(text):
     """Feed is base64 of newline-separated links; tolerate plain text too."""
     text = text.strip()
-    if "vless://" in text:
+    if "vless://" in text or "vmess://" in text:
         return text
     try:
         return base64.b64decode(text + "=" * (-len(text) % 4)).decode("utf-8", "replace")
     except Exception:
         return text
+
+
+def parse_vmess(link):
+    if not link.startswith("vmess://"):
+        return None
+    raw = link[8:].strip()
+    try:
+        raw = raw.replace("-", "+").replace("_", "/")
+        data = base64.b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8", "replace")
+        obj = json.loads(data)
+        if not isinstance(obj, dict):
+            return None
+        return obj
+    except Exception:
+        return None
 
 
 def valid_link(link):
@@ -75,35 +101,100 @@ def valid_link(link):
                 and q.get("encryption", "none") in ("none", ""))
 
 
+def valid_ws_link(link):
+    if "..." in link or "…" in link:
+        return False
+    if link.startswith("vmess://"):
+        obj = parse_vmess(link)
+        if not obj:
+            return False
+        try:
+            port = int(obj.get("port", 0))
+        except (TypeError, ValueError):
+            return False
+        return bool(obj.get("add") and 1 <= port <= 65535 and obj.get("id")
+                    and str(obj.get("tls", "")).lower() == "tls"
+                    and str(obj.get("net", "")).lower() in ("ws", "grpc", "xhttp"))
+    try:
+        u = urllib.parse.urlparse(link)
+        q = dict(urllib.parse.parse_qsl(u.query))
+    except ValueError:
+        return False
+    return bool(u.hostname and u.port and u.username
+                and q.get("security") == "tls"
+                and q.get("type") in ("ws", "grpc", "xhttp")
+                and q.get("encryption", "none") in ("none", ""))
+
+
+def host_of(link):
+    if link.startswith("vmess://"):
+        obj = parse_vmess(link)
+        return str((obj or {}).get("add", "")).strip()
+    try:
+        return urllib.parse.urlparse(link).hostname or ""
+    except ValueError:
+        return ""
+
+
 def candidate_score(link):
+    score = 0
+    if link.startswith("vmess://"):
+        obj = parse_vmess(link) or {}
+        host = str(obj.get("add", ""))
+        try:
+            port = int(obj.get("port", 0))
+        except (TypeError, ValueError):
+            port = 0
+        if port == 443:
+            score += 3
+        if str(obj.get("net", "")).lower() == "ws":
+            score += 2
+        if CF_CDN_RE.match(host):
+            score -= 4  # prefer real origin servers over Cloudflare CDN IPs
+        return -score
     u = urllib.parse.urlparse(link)
     q = dict(urllib.parse.parse_qsl(u.query))
-    score = 0
+    host = u.hostname or ""
     if u.port == 443:
         score += 3
     if q.get("flow") == "xtls-rprx-vision":
         score += 2
     if q.get("fp") == "chrome":
         score += 1
-    if re.fullmatch(r"[0-9.]+", u.hostname or ""):
+    if q.get("security") == "tls":
+        if q.get("type") == "ws":
+            score += 2
+        if CF_CDN_RE.match(host):
+            score -= 4
+    elif re.fullmatch(r"[0-9.]+", host):
         score += 1  # IP form avoids DNS surprises behind the chain
     return -score
 
 
+def extract_ws_candidates(text):
+    vless_raw = [l.rstrip(").,;") for l in VLESS_RE.findall(text)]
+    vmess_raw = [l.rstrip(").,;") for l in VMESS_RE.findall(text)]
+    combined = [l for l in dict.fromkeys(vless_raw + vmess_raw) if valid_ws_link(l)]
+    combined.sort(key=candidate_score)
+    return combined
+
+
 def collect():
     items = []
+    au1rxx_texts = {}
     for code, country in COUNTRIES.items():
         try:
             text = decode_feed(fetch_text(FEED.format(code=code)))
+            au1rxx_texts[code] = text
         except Exception as e:  # country file may not exist in this snapshot
             print(f"{code}: feed skipped ({e})", flush=True)
             continue
         links, seen_hosts = [], set()
-        raw = [l.rstrip(").,;") for l in LINK_RE.findall(text)]
+        raw = [l.rstrip(").,;") for l in VLESS_RE.findall(text)]
         raw = [l for l in dict.fromkeys(raw) if valid_link(l)]
         raw.sort(key=candidate_score)
         for link in raw:  # distinct hosts first
-            host = urllib.parse.urlparse(link).hostname
+            host = host_of(link)
             if host not in seen_hosts:
                 seen_hosts.add(host)
                 links.append(link)
@@ -112,6 +203,7 @@ def collect():
         print(f"{code} {country}: {len(raw)} reality candidates, testing {len(links)}",
               flush=True)
         items += [{"country": country, "link": l, "source": "main"} for l in links]
+
     # Second source: CNT-Cafe (configs tested from inside Iran, plain links,
     # mixed protocols). Country is unknown up front; the detected exit
     # country relabels it during testing.
@@ -119,13 +211,13 @@ def collect():
         text = decode_feed(fetch_text(
             "https://raw.githubusercontent.com/CNT-Cafe/Public-Configs/main/"
             "%E2%9C%A7%20Public%20Configs"))
-        seen = {urllib.parse.urlparse(i["link"]).hostname for i in items}
-        raw = [l.rstrip(").,;") for l in LINK_RE.findall(text)]
+        seen = {host_of(i["link"]) for i in items}
+        raw = [l.rstrip(").,;") for l in VLESS_RE.findall(text)]
         raw = [l for l in dict.fromkeys(raw) if valid_link(l)]
         raw.sort(key=candidate_score)
         extra = []
         for link in raw:
-            host = urllib.parse.urlparse(link).hostname
+            host = host_of(link)
             if host not in seen:
                 seen.add(host)
                 extra.append(link)
@@ -136,8 +228,8 @@ def collect():
         items += [{"country": "Unknown", "link": l, "source": "cnt"} for l in extra]
     except Exception as e:
         print(f"CNT-Cafe skipped ({e})", flush=True)
-    # Extra Japan candidates from other GitHub sources, so the sub carries
-    # several distinct Japan exits (Muse video is region-sensitive).
+
+    # Extra Japan Reality candidates from other GitHub sources
     extra_sources = [
         ("morpheusadam",
          "https://raw.githubusercontent.com/morpheusadam/v2ray-config"
@@ -149,11 +241,14 @@ def collect():
          "https://raw.githubusercontent.com/Argh73/VpnConfigCollector"
          "/main/Splitted-By-Country/Japan.txt", False),
     ]
-    seen = {urllib.parse.urlparse(i["link"]).hostname for i in items}
+    argh73_texts = {}
+    seen = {host_of(i["link"]) for i in items}
     for name, url, filter_japan in extra_sources:
         try:
             text = decode_feed(fetch_text(url))
-            raw = [l.rstrip(").,;") for l in LINK_RE.findall(text)]
+            if name == "Argh73":
+                argh73_texts["Japan"] = text
+            raw = [l.rstrip(").,;") for l in VLESS_RE.findall(text)]
             raw = [l for l in dict.fromkeys(raw) if valid_link(l)]
             if filter_japan:
                 raw = [l for l in raw if re.search(
@@ -163,7 +258,7 @@ def collect():
             raw.sort(key=candidate_score)
             extra = []
             for link in raw:
-                host = urllib.parse.urlparse(link).hostname
+                host = host_of(link)
                 if host not in seen:
                     seen.add(host)
                     extra.append(link)
@@ -175,22 +270,129 @@ def collect():
                       for l in extra]
         except Exception as e:
             print(f"{name} Japan skipped ({e})", flush=True)
+
+    # WS/gRPC/xHTTP + TLS exits (VLESS + VMess) from Au1rxx + Argh73 for ALL
+    # countries, for use behind a Reality front where Reality-over-Reality fails.
+    ws_seen = set()
+    for code, country in COUNTRIES.items():
+        combined_text = au1rxx_texts.get(code, "")
+        argh_text = argh73_texts.get(country)
+        if argh_text is None:
+            try:
+                url = ARGH73_FEED.format(country_enc=urllib.parse.quote(country))
+                argh_text = decode_feed(fetch_text(url, timeout=12))
+                argh73_texts[country] = argh_text
+            except Exception:
+                argh_text = ""
+        if argh_text:
+            combined_text = combined_text + "\n" + argh_text
+        if not combined_text.strip():
+            continue
+        raw = extract_ws_candidates(combined_text)
+        cap = WS_CANDIDATES_PRIORITY if country in PRIORITY_COUNTRIES else WS_CANDIDATES
+        picked = []
+        for link in raw:
+            host = host_of(link)
+            key = (host, "vmess" if link.startswith("vmess://") else "vless")
+            if host and key not in ws_seen:
+                ws_seen.add(key)
+                picked.append(link)
+            if len(picked) >= cap:
+                break
+        if picked:
+            print(f"WS {code} {country}: {len(raw)} candidates, testing {len(picked)}",
+                  flush=True)
+            items += [{"country": country, "link": l, "source": "ws"} for l in picked]
     return items
 
 
+def build_tls_stream(net, sni, fp, alpn_str, host, path, service_name, mode):
+    tls_settings = {
+        "serverName": sni,
+        "fingerprint": fp or "chrome",
+    }
+    if alpn_str:
+        alpn_list = [a.strip() for a in str(alpn_str).split(",") if a.strip()]
+        if alpn_list:
+            tls_settings["alpn"] = alpn_list
+    stream = {"network": net, "security": "tls", "tlsSettings": tls_settings}
+    if net == "ws":
+        ws_obj = {"path": path or "/"}
+        if host:
+            ws_obj["host"] = host
+        stream["wsSettings"] = ws_obj
+    elif net == "grpc":
+        stream["grpcSettings"] = {"serviceName": service_name or ""}
+    elif net == "xhttp":
+        xhttp_obj = {"path": path or "/"}
+        if host:
+            xhttp_obj["host"] = host
+        if mode:
+            xhttp_obj["mode"] = mode
+        stream["xhttpSettings"] = xhttp_obj
+    return stream
+
+
 def outbound(url, tag):
+    if url.startswith("vmess://"):
+        obj = parse_vmess(url)
+        if not obj:
+            raise ValueError("invalid vmess link")
+        net = str(obj.get("net", "ws")).lower()
+        host = str(obj.get("host", "") or "")
+        sni = str(obj.get("sni", "") or host or obj.get("add", ""))
+        path = str(obj.get("path", "") or "/")
+        stream = build_tls_stream(
+            net=net,
+            sni=sni,
+            fp=str(obj.get("fp", "") or "chrome"),
+            alpn_str=obj.get("alpn", ""),
+            host=host,
+            path=path,
+            service_name=path if net == "grpc" else "",
+            mode=str(obj.get("mode", "") or ""),
+        )
+        return {
+            "tag": tag,
+            "protocol": "vmess",
+            "settings": {
+                "vnext": [{
+                    "address": str(obj["add"]),
+                    "port": int(obj["port"]),
+                    "users": [{
+                        "id": str(obj["id"]),
+                        "alterId": int(obj.get("aid", 0) or 0),
+                        "security": str(obj.get("scy", "") or "auto"),
+                    }],
+                }]
+            },
+            "streamSettings": stream,
+        }
+
     u = urllib.parse.urlparse(url)
     q = dict(urllib.parse.parse_qsl(u.query))
     net = q.get("type", "tcp")
     if net == "raw":
         net = "tcp"
-    stream = {"network": net, "security": "reality",
-              "realitySettings": {
-                  "serverName": q.get("sni", ""),
-                  "fingerprint": q.get("fp", "chrome"),
-                  "publicKey": q.get("pbk", ""),
-                  "shortId": q.get("sid", ""),
-                  "spiderX": q.get("spx", "/")}}
+    if q.get("security") == "tls":
+        stream = build_tls_stream(
+            net=net,
+            sni=q.get("sni") or q.get("host") or u.hostname,
+            fp=q.get("fp", "chrome"),
+            alpn_str=q.get("alpn", ""),
+            host=q.get("host", ""),
+            path=q.get("path", "/"),
+            service_name=q.get("serviceName", ""),
+            mode=q.get("mode", ""),
+        )
+    else:
+        stream = {"network": net, "security": "reality",
+                  "realitySettings": {
+                      "serverName": q.get("sni", ""),
+                      "fingerprint": q.get("fp", "chrome"),
+                      "publicKey": q.get("pbk", ""),
+                      "shortId": q.get("sid", ""),
+                      "spiderX": q.get("spx", "/")}}
     return {"tag": tag, "protocol": "vless",
             "settings": {"address": u.hostname, "port": u.port, "id": u.username,
                          "encryption": q.get("encryption", "none"),
@@ -273,17 +475,22 @@ def probe_binance(port, env):
 
 def test_one(item, idx):
     port = 18100 + idx
+    res = {"country": item["country"], "link": item["link"], "ok": False,
+           "source": item.get("source", "main")}
+    try:
+        out_cfg = outbound(item["link"], "proxy")
+    except Exception as e:
+        res["error"] = f"parse:{e}"
+        return res
     cfg = {"log": {"loglevel": "warning"},
            "inbounds": [{"port": port, "listen": "127.0.0.1", "protocol": "socks",
                          "settings": {"udp": False}}],
-           "outbounds": [outbound(item["link"], "proxy")]}
+           "outbounds": [out_cfg]}
     path = f"/tmp/xray-test-{port}.json"
     with open(path, "w") as f:
         json.dump(cfg, f)
     p = subprocess.Popen([XRAY, "run", "-c", path],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    res = {"country": item["country"], "link": item["link"], "ok": False,
-           "source": item.get("source", "main")}
     try:
         time.sleep(1.0)
         if p.poll() is not None:
@@ -340,19 +547,22 @@ def test_one(item, idx):
             p.kill()
 
 
-def host_of(link):
-    return urllib.parse.urlparse(link).hostname or ""
-
-
-def select_best(results, per_country=PER_COUNTRY):
+def select_best(results, per_country=PER_COUNTRY, source_filter="reality"):
     by_country = {}
     for r in results:
-        if r["ok"] and r.get("loc_match", True) and r.get("source") != "cnt":
-            by_country.setdefault(r["country"], []).append(r)
+        if not (r["ok"] and r.get("loc_match", True)):
+            continue
+        if source_filter == "ws":
+            if r.get("source") != "ws":
+                continue
+        else:
+            if r.get("source") in ("cnt", "ws"):
+                continue
+        by_country.setdefault(r["country"], []).append(r)
     selected = {}
     for country, lst in by_country.items():
         lst.sort(key=lambda r: (not r.get("gemini"), r.get("ms", 999999)))
-        limit = 999 if country in ("Japan", "Australia") else per_country
+        limit = 999 if country in PRIORITY_COUNTRIES else per_country
         picks = []
         for r in lst:
             if all(host_of(r["link"]) != host_of(p["link"]) for p in picks):
@@ -380,18 +590,19 @@ def main():
         print("ERROR: no candidates collected; keeping previous results.json")
         return 2
     direct_ip()
-    with ThreadPoolExecutor(max_workers=10) as ex:
+    with ThreadPoolExecutor(max_workers=14) as ex:
         results = list(ex.map(lambda a: test_one(a[1], a[0]), enumerate(items)))
     healthy = [r for r in results if r["ok"]]
-    for r in sorted(results, key=lambda r: (r["country"], not r["ok"], r.get("ms", 999999))):
-        print(r["country"], host_of(r["link"]), "OK" if r["ok"] else "FAIL",
+    for r in sorted(results, key=lambda r: (r.get("source", ""), r["country"], not r["ok"], r.get("ms", 999999))):
+        print(r.get("source", ""), r["country"], host_of(r["link"]),
+              "OK" if r["ok"] else "FAIL",
               r.get("ms", ""), r.get("loc", ""),
               "" if r.get("loc_match", True) else "LOC_MISMATCH",
               "GEMINI" if r.get("gemini") else "",
               "AISTUDIO" if r.get("aistudio") else "", flush=True)
     print(f"healthy {len(healthy)}/{len(results)}")
-    selected = select_best(results)
-    # CNT-Cafe configs are NOT chained: tested only, served plain.
+    selected = select_best(results, source_filter="reality")
+    ws_selected = select_best(results, source_filter="ws")
     plain = [{"country": r["country"], "link": r["link"], "ms": r.get("ms"),
               "exit_ip": r.get("exit_ip"), "loc": r.get("loc"),
               "gemini": bool(r.get("gemini")), "aistudio": bool(r.get("aistudio")),
@@ -400,20 +611,22 @@ def main():
                               and r.get("loc_match") and r.get("source") == "cnt"
                               and r.get("loc") in ("JP", "AU")),
                              key=lambda r: r.get("ms", 999999))]
-    if not selected:
+    if not selected and not ws_selected:
         print("ERROR: no healthy configs; keeping previous results.json")
         return 2
     out = {
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "source": "Au1rxx/free-vpn-subscriptions by-country feeds",
+        "source": "Au1rxx + Argh73 by-country feeds",
         "tested": len(results),
         "healthy": len(healthy),
         "countries": dict(sorted(selected.items())),
+        "ws_countries": dict(sorted(ws_selected.items())),
         "plain": plain,
     }
     with open("results.json", "w") as f:
         json.dump(out, f, indent=1, ensure_ascii=False)
-    print("selected:", {c: len(v) for c, v in out["countries"].items()})
+    print("selected reality:", {c: len(v) for c, v in out["countries"].items()})
+    print("selected ws:", {c: len(v) for c, v in out["ws_countries"].items()})
     return 0
 
 
