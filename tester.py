@@ -358,17 +358,28 @@ def collect():
     # ss:// chains cleanly behind Reality fronts too, so add healthy ss:// to ws_countries.
     try:
         opl_text = decode_feed(fetch_text(OPENPROXYLIST_FEED, timeout=20))
-        ss_raw = [l.rstrip(").,;") for l in SS_RE.findall(opl_text)]
-        ss_raw = [l for l in dict.fromkeys(ss_raw) if valid_ss_link(l)]
+        ss_lines = [l.strip() for l in opl_text.splitlines() if l.strip().startswith("ss://")]
         ss_by_country = {}
-        for link in ss_raw:
-            frag = urllib.parse.unquote(urllib.parse.urlparse(link).fragment or "")
+        seen_raw = set()
+        for line in ss_lines:
+            # Split off fragment (may contain spaces like "🇯🇵[openproxylist.com] ss-JP")
+            link_part, _, frag_raw = line.partition("#")
+            link_clean = link_part.strip()
+            if not link_clean or link_clean in seen_raw or not valid_ss_link(link_clean):
+                continue
+            seen_raw.add(link_clean)
+            frag = urllib.parse.unquote(frag_raw)
             matched = "Unknown"
             for code, cname in COUNTRIES.items():
-                if re.search(rf"\b{code}\b|{re.escape(cname)}", frag, re.I):
+                if re.search(rf"(?<![A-Z]){code}(?![A-Z])|{re.escape(cname)}", frag, re.I):
                     matched = cname
                     break
-            ss_by_country.setdefault(matched, []).append(link)
+            if matched == "Unknown":
+                if "🇯🇵" in frag:
+                    matched = "Japan"
+                elif "🇦🇺" in frag:
+                    matched = "Australia"
+            ss_by_country.setdefault(matched, []).append(link_clean)
         opl_added = 0
         for cname, links in ss_by_country.items():
             cap = 25 if cname == "Japan" else (10 if cname == "Australia" else 3)
@@ -384,7 +395,9 @@ def collect():
             if picked:
                 items += [{"country": cname, "link": l, "source": "ws"} for l in picked]
                 opl_added += len(picked)
-        print(f"openproxylist ss://: {len(ss_raw)} valid, testing {opl_added}", flush=True)
+        print(f"openproxylist ss://: {len(seen_raw)} valid, testing {opl_added} "
+              f"(JP={len(ss_by_country.get('Japan', []))}, AU={len(ss_by_country.get('Australia', []))})",
+              flush=True)
     except Exception as e:
         print(f"openproxylist skipped ({e})", flush=True)
     return items
