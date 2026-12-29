@@ -473,28 +473,6 @@ def probe_binance(port, env):
     return code.strip() in ("200", "302", "303")
 
 
-def probe_muse(port, env):
-    """True if muse.ai serves this exit without the waitlist/access gate."""
-    try:
-        r = subprocess.run(
-            ["curl", "-sS", "-L", "--max-time", "10", "-w", "\n%{http_code}",
-             "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                   "(KHTML, like Gecko) Chrome/131.0 Safari/537.36",
-             "--socks5-hostname", f"127.0.0.1:{port}",
-             "https://muse.ai/"],
-            capture_output=True, text=True, env=env)
-    except Exception:
-        return None
-    body, _, code = r.stdout.rpartition("\n")
-    if code.strip() not in ("200", "302", "303"):
-        return False
-    low = body.lower()
-    markers = ("waitlist", "access is currently limited",
-               "don't have access", "do not have access",
-               "not available in your", "join the waitlist")
-    return not any(m in low for m in markers)
-
-
 def test_one(item, idx):
     port = 18100 + idx
     res = {"country": item["country"], "link": item["link"], "ok": False,
@@ -536,19 +514,22 @@ def test_one(item, idx):
                        gemini=probe_google(port, GEMINI_URL, env),
                        aistudio=probe_google(port, AISTUDIO_URL, env),
                        yt_loc=probe_youtube_loc(port, env),
-                       binance=probe_binance(port, env),
-                       muse=probe_muse(port, env))
+                       binance=probe_binance(port, env))
             want = {v: k for k, v in COUNTRIES.items()}.get(item["country"])
-            # Second geo source: Cloudflare loc and client geo DBs disagree
-            # sometimes (an "Australia" exit showed as BD in PattNG).
+            # Second geo source + hosting/proxy check (same free ip-api call)
             geo = None
+            clean_ip = False
             try:
-                geo = json.loads(fetch_text(
-                    f"http://ip-api.com/json/{d.get('ip')}?fields=countryCode",
-                    timeout=8)).get("countryCode")
+                ip_info = json.loads(fetch_text(
+                    f"http://ip-api.com/json/{d.get('ip')}?fields=countryCode,hosting,proxy",
+                    timeout=8))
+                geo = ip_info.get("countryCode")
+                clean_ip = (ip_info.get("hosting") is False
+                            and ip_info.get("proxy") is False)
             except Exception:
                 pass
             res["geo"] = geo
+            res["clean_ip"] = clean_ip
             # Feed country labels are often wrong. Trust the detected
             # country when both sources agree, and relabel to it.
             if geo and d.get("loc") == geo and geo in COUNTRIES:
@@ -584,7 +565,7 @@ def select_best(results, per_country=PER_COUNTRY, source_filter="reality"):
         by_country.setdefault(r["country"], []).append(r)
     selected = {}
     for country, lst in by_country.items():
-        lst.sort(key=lambda r: (not r.get("gemini"), r.get("ms", 999999)))
+        lst.sort(key=lambda r: (not r.get("clean_ip"), not r.get("gemini"), r.get("ms", 999999)))
         limit = 999 if country in PRIORITY_COUNTRIES else per_country
         picks = []
         for r in lst:
@@ -602,7 +583,7 @@ def select_best(results, per_country=PER_COUNTRY, source_filter="reality"):
              "loc": p.get("loc"), "gemini": bool(p.get("gemini")),
              "aistudio": bool(p.get("aistudio")),
              "yt_loc": p.get("yt_loc"),
-             "binance": p.get("binance"), "muse": p.get("muse")} for p in picks]
+             "binance": p.get("binance"), "clean_ip": bool(p.get("clean_ip"))} for p in picks]
     return selected
 
 
@@ -623,7 +604,7 @@ def main():
               "" if r.get("loc_match", True) else "LOC_MISMATCH",
               "GEMINI" if r.get("gemini") else "",
               "AISTUDIO" if r.get("aistudio") else "",
-              "MUSE" if r.get("muse") else "", flush=True)
+              "CLEAN_IP" if r.get("clean_ip") else "", flush=True)
     print(f"healthy {len(healthy)}/{len(results)}")
     selected = select_best(results, source_filter="reality")
     ws_selected = select_best(results, source_filter="ws")
@@ -631,7 +612,7 @@ def main():
               "exit_ip": r.get("exit_ip"), "loc": r.get("loc"),
               "gemini": bool(r.get("gemini")), "aistudio": bool(r.get("aistudio")),
               "yt_loc": r.get("yt_loc"), "binance": r.get("binance"),
-              "muse": r.get("muse")}
+              "clean_ip": bool(r.get("clean_ip"))}
              for r in sorted((r for r in results if r["ok"]
                               and r.get("loc_match") and r.get("source") == "cnt"
                               and r.get("loc") in ("JP", "AU")),
