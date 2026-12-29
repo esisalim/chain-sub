@@ -439,12 +439,10 @@ def outbound(url, tag):
             "tag": tag,
             "protocol": "shadowsocks",
             "settings": {
-                "servers": [{
-                    "address": obj["host"],
-                    "port": obj["port"],
-                    "method": obj["method"],
-                    "password": obj["password"],
-                }]
+                "address": obj["host"],
+                "port": obj["port"],
+                "method": obj["method"],
+                "password": obj["password"],
             },
             "streamSettings": {"network": "tcp", "security": "none"},
         }
