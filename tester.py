@@ -27,8 +27,11 @@ FEED = ("https://raw.githubusercontent.com/Au1rxx/free-vpn-subscriptions"
         "/main/output/by-country/v2ray-base64-{code}.txt")
 ARGH73_FEED = ("https://raw.githubusercontent.com/Argh73/VpnConfigCollector"
                "/main/Splitted-By-Country/{country_enc}.txt")
+OPENPROXYLIST_FEED = ("https://raw.githubusercontent.com/roosterkid/openproxylist"
+                      "/main/V2RAY_RAW.txt")
 XRAY = os.environ.get("XRAY_BIN", "./xray/xray")
 TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace"
+SPEED_URL = "https://speed.cloudflare.com/__down?bytes=3000000"
 GEMINI_URL = "https://gemini.google.com/app"
 AISTUDIO_URL = "https://aistudio.google.com/"
 BLOCK_MARKERS = ("isn't available", "is not available", "not available in your",
@@ -52,6 +55,12 @@ COUNTRIES = {
 PRIORITY_COUNTRIES = ("Japan", "Australia")
 VLESS_RE = re.compile(r"vless://[^\s\"'<>\\]+")
 VMESS_RE = re.compile(r"vmess://[A-Za-z0-9+/=_-]+")
+SS_RE = re.compile(r"ss://[^\s\"'<>\\]+")
+SS_METHODS = {
+    "aes-128-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "chacha20-poly1305",
+    "xchacha20-ietf-poly1305", "2022-blake3-aes-128-gcm",
+    "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305",
+}
 CF_CDN_RE = re.compile(r"^(104\.(1[6-9]|2[0-9]|3[01])\.|172\.6[4-9]\.|172\.7[01]\.|188\.114\.)")
 
 
@@ -126,10 +135,51 @@ def valid_ws_link(link):
                 and q.get("encryption", "none") in ("none", ""))
 
 
+def parse_ss(link):
+    if not link.startswith("ss://") or "..." in link or "…" in link:
+        return None
+    try:
+        u = urllib.parse.urlparse(link)
+        if u.query and "plugin=" in u.query:
+            return None
+        if u.hostname and u.port and u.username:
+            user = urllib.parse.unquote(u.username)
+            if ":" not in user:
+                raw = user.replace("-", "+").replace("_", "/")
+                user = base64.b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8", "replace")
+            if ":" not in user:
+                return None
+            method, password = user.split(":", 1)
+            host, port = u.hostname, int(u.port)
+        else:
+            body = link[5:].split("#", 1)[0].split("?", 1)[0].strip()
+            raw = body.replace("-", "+").replace("_", "/")
+            dec = base64.b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8", "replace")
+            if "@" not in dec or ":" not in dec:
+                return None
+            creds, hp = dec.rsplit("@", 1)
+            method, password = creds.split(":", 1)
+            host, port_s = hp.rsplit(":", 1)
+            host = host.strip("[]")
+            port = int(port_s)
+        if method.lower() not in SS_METHODS or not (1 <= port <= 65535) or not host or not password:
+            return None
+        return {"host": host, "port": port, "method": method.lower(), "password": password}
+    except Exception:
+        return None
+
+
+def valid_ss_link(link):
+    return parse_ss(link) is not None
+
+
 def host_of(link):
     if link.startswith("vmess://"):
         obj = parse_vmess(link)
         return str((obj or {}).get("add", "")).strip()
+    if link.startswith("ss://"):
+        obj = parse_ss(link)
+        return str((obj or {}).get("host", "")).strip()
     try:
         return urllib.parse.urlparse(link).hostname or ""
     except ValueError:
@@ -303,6 +353,40 @@ def collect():
             print(f"WS {code} {country}: {len(raw)} candidates, testing {len(picked)}",
                   flush=True)
             items += [{"country": country, "link": l, "source": "ws"} for l in picked]
+
+    # openproxylist.com (roosterkid/openproxylist): Shadowsocks (ss://) + VLESS/VMess
+    # ss:// chains cleanly behind Reality fronts too, so add healthy ss:// to ws_countries.
+    try:
+        opl_text = decode_feed(fetch_text(OPENPROXYLIST_FEED, timeout=20))
+        ss_raw = [l.rstrip(").,;") for l in SS_RE.findall(opl_text)]
+        ss_raw = [l for l in dict.fromkeys(ss_raw) if valid_ss_link(l)]
+        ss_by_country = {}
+        for link in ss_raw:
+            frag = urllib.parse.unquote(urllib.parse.urlparse(link).fragment or "")
+            matched = "Unknown"
+            for code, cname in COUNTRIES.items():
+                if re.search(rf"\b{code}\b|{re.escape(cname)}", frag, re.I):
+                    matched = cname
+                    break
+            ss_by_country.setdefault(matched, []).append(link)
+        opl_added = 0
+        for cname, links in ss_by_country.items():
+            cap = 25 if cname == "Japan" else (10 if cname == "Australia" else 3)
+            picked = []
+            for link in links:
+                host = host_of(link)
+                key = (host, "ss")
+                if host and key not in ws_seen:
+                    ws_seen.add(key)
+                    picked.append(link)
+                if len(picked) >= cap:
+                    break
+            if picked:
+                items += [{"country": cname, "link": l, "source": "ws"} for l in picked]
+                opl_added += len(picked)
+        print(f"openproxylist ss://: {len(ss_raw)} valid, testing {opl_added}", flush=True)
+    except Exception as e:
+        print(f"openproxylist skipped ({e})", flush=True)
     return items
 
 
@@ -334,6 +418,23 @@ def build_tls_stream(net, sni, fp, alpn_str, host, path, service_name, mode):
 
 
 def outbound(url, tag):
+    if url.startswith("ss://"):
+        obj = parse_ss(url)
+        if not obj:
+            raise ValueError("invalid ss link")
+        return {
+            "tag": tag,
+            "protocol": "shadowsocks",
+            "settings": {
+                "servers": [{
+                    "address": obj["host"],
+                    "port": obj["port"],
+                    "method": obj["method"],
+                    "password": obj["password"],
+                }]
+            },
+            "streamSettings": {"network": "tcp", "security": "none"},
+        }
     if url.startswith("vmess://"):
         obj = parse_vmess(url)
         if not obj:
@@ -473,6 +574,22 @@ def probe_binance(port, env):
     return code.strip() in ("200", "302", "303")
 
 
+def probe_speed_mbps(port, env):
+    """Measure download throughput (Mbps) on a 3MB Cloudflare speed test payload."""
+    try:
+        r = subprocess.run(
+            ["curl", "-sS", "-o", "/dev/null", "--max-time", "6",
+             "-w", "%{speed_download}",
+             "--socks5-hostname", f"127.0.0.1:{port}", SPEED_URL],
+            capture_output=True, text=True, env=env)
+        bps = float((r.stdout or "0").strip() or "0")
+        if bps > 0:
+            return round((bps * 8.0) / 1_000_000.0, 1)
+    except Exception:
+        pass
+    return None
+
+
 def test_one(item, idx):
     port = 18100 + idx
     res = {"country": item["country"], "link": item["link"], "ok": False,
@@ -540,6 +657,8 @@ def test_one(item, idx):
                 # both geo sources agreed above and relabeled them.
                 res["loc_match"] = (want is not None and d.get("loc") == want
                                     and geo in (None, want))
+            if res.get("loc_match"):
+                res["mbps"] = probe_speed_mbps(port, env)
         else:
             res["error"] = f"curl_rc={r.returncode}"
         return res
@@ -565,7 +684,7 @@ def select_best(results, per_country=PER_COUNTRY, source_filter="reality"):
         by_country.setdefault(r["country"], []).append(r)
     selected = {}
     for country, lst in by_country.items():
-        lst.sort(key=lambda r: (not r.get("clean_ip"), not r.get("gemini"), r.get("ms", 999999)))
+        lst.sort(key=lambda r: (not r.get("clean_ip"), not r.get("gemini"), -(r.get("mbps") or 0), r.get("ms", 999999)))
         limit = 999 if country in PRIORITY_COUNTRIES else per_country
         picks = []
         for r in lst:
@@ -579,7 +698,8 @@ def select_best(results, per_country=PER_COUNTRY, source_filter="reality"):
             if r not in picks:
                 picks.append(r)
         selected[country] = [
-            {"link": p["link"], "ms": p.get("ms"), "exit_ip": p.get("exit_ip"),
+            {"link": p["link"], "ms": p.get("ms"), "mbps": p.get("mbps"),
+             "exit_ip": p.get("exit_ip"),
              "loc": p.get("loc"), "gemini": bool(p.get("gemini")),
              "aistudio": bool(p.get("aistudio")),
              "yt_loc": p.get("yt_loc"),
@@ -600,7 +720,8 @@ def main():
     for r in sorted(results, key=lambda r: (r.get("source", ""), r["country"], not r["ok"], r.get("ms", 999999))):
         print(r.get("source", ""), r["country"], host_of(r["link"]),
               "OK" if r["ok"] else "FAIL",
-              r.get("ms", ""), r.get("loc", ""),
+              r.get("ms", ""), f"{r['mbps']}Mbps" if r.get("mbps") else "",
+              r.get("loc", ""),
               "" if r.get("loc_match", True) else "LOC_MISMATCH",
               "GEMINI" if r.get("gemini") else "",
               "AISTUDIO" if r.get("aistudio") else "",
@@ -609,6 +730,7 @@ def main():
     selected = select_best(results, source_filter="reality")
     ws_selected = select_best(results, source_filter="ws")
     plain = [{"country": r["country"], "link": r["link"], "ms": r.get("ms"),
+              "mbps": r.get("mbps"),
               "exit_ip": r.get("exit_ip"), "loc": r.get("loc"),
               "gemini": bool(r.get("gemini")), "aistudio": bool(r.get("aistudio")),
               "yt_loc": r.get("yt_loc"), "binance": r.get("binance"),
