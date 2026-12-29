@@ -473,6 +473,28 @@ def probe_binance(port, env):
     return code.strip() in ("200", "302", "303")
 
 
+def probe_muse(port, env):
+    """True if muse.ai serves this exit without the waitlist/access gate."""
+    try:
+        r = subprocess.run(
+            ["curl", "-sS", "-L", "--max-time", "10", "-w", "\n%{http_code}",
+             "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                   "(KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+             "--socks5-hostname", f"127.0.0.1:{port}",
+             "https://muse.ai/"],
+            capture_output=True, text=True, env=env)
+    except Exception:
+        return None
+    body, _, code = r.stdout.rpartition("\n")
+    if code.strip() not in ("200", "302", "303"):
+        return False
+    low = body.lower()
+    markers = ("waitlist", "access is currently limited",
+               "don't have access", "do not have access",
+               "not available in your", "join the waitlist")
+    return not any(m in low for m in markers)
+
+
 def test_one(item, idx):
     port = 18100 + idx
     res = {"country": item["country"], "link": item["link"], "ok": False,
@@ -514,7 +536,8 @@ def test_one(item, idx):
                        gemini=probe_google(port, GEMINI_URL, env),
                        aistudio=probe_google(port, AISTUDIO_URL, env),
                        yt_loc=probe_youtube_loc(port, env),
-                       binance=probe_binance(port, env))
+                       binance=probe_binance(port, env),
+                       muse=probe_muse(port, env))
             want = {v: k for k, v in COUNTRIES.items()}.get(item["country"])
             # Second geo source: Cloudflare loc and client geo DBs disagree
             # sometimes (an "Australia" exit showed as BD in PattNG).
@@ -579,7 +602,7 @@ def select_best(results, per_country=PER_COUNTRY, source_filter="reality"):
              "loc": p.get("loc"), "gemini": bool(p.get("gemini")),
              "aistudio": bool(p.get("aistudio")),
              "yt_loc": p.get("yt_loc"),
-             "binance": p.get("binance")} for p in picks]
+             "binance": p.get("binance"), "muse": p.get("muse")} for p in picks]
     return selected
 
 
@@ -599,14 +622,16 @@ def main():
               r.get("ms", ""), r.get("loc", ""),
               "" if r.get("loc_match", True) else "LOC_MISMATCH",
               "GEMINI" if r.get("gemini") else "",
-              "AISTUDIO" if r.get("aistudio") else "", flush=True)
+              "AISTUDIO" if r.get("aistudio") else "",
+              "MUSE" if r.get("muse") else "", flush=True)
     print(f"healthy {len(healthy)}/{len(results)}")
     selected = select_best(results, source_filter="reality")
     ws_selected = select_best(results, source_filter="ws")
     plain = [{"country": r["country"], "link": r["link"], "ms": r.get("ms"),
               "exit_ip": r.get("exit_ip"), "loc": r.get("loc"),
               "gemini": bool(r.get("gemini")), "aistudio": bool(r.get("aistudio")),
-              "yt_loc": r.get("yt_loc"), "binance": r.get("binance")}
+              "yt_loc": r.get("yt_loc"), "binance": r.get("binance"),
+              "muse": r.get("muse")}
              for r in sorted((r for r in results if r["ok"]
                               and r.get("loc_match") and r.get("source") == "cnt"
                               and r.get("loc") in ("JP", "AU")),
