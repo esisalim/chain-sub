@@ -29,6 +29,13 @@ ARGH73_FEED = ("https://raw.githubusercontent.com/Argh73/VpnConfigCollector"
                "/main/Splitted-By-Country/{country_enc}.txt")
 OPENPROXYLIST_FEED = ("https://raw.githubusercontent.com/roosterkid/openproxylist"
                       "/main/V2RAY_RAW.txt")
+SHATAK_FEED = ("https://raw.githubusercontent.com/ShatakVPN/ConfigForge-V2Ray"
+               "/main/configs/{code_low}/all.txt")
+MATIN_SUPER_FEED = ("https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs"
+                    "/main/subscriptions/v2ray/super-sub.txt")
+BARRY_SS_FEED = ("https://raw.githubusercontent.com/barry-far/V2ray-Config"
+                 "/main/Splitted-By-Protocol/ss.txt")
+MIN_MBPS = float(os.environ.get("MIN_MBPS", "1.0"))
 XRAY = os.environ.get("XRAY_BIN", "./xray/xray")
 TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace"
 SPEED_URL = "https://speed.cloudflare.com/__down?bytes=3000000"
@@ -353,6 +360,106 @@ def collect():
             print(f"WS {code} {country}: {len(raw)} candidates, testing {len(picked)}",
                   flush=True)
             items += [{"country": country, "link": l, "source": "ws"} for l in picked]
+
+        # Also extract ss:// from already-fetched Au1rxx + Argh73 texts (zero extra HTTP calls)
+        ss_cap = 20 if country in PRIORITY_COUNTRIES else 4
+        ss_picked = []
+        for line in combined_text.splitlines():
+            s = line.strip()
+            if not s.startswith("ss://"):
+                continue
+            link_clean = s.split("#", 1)[0].strip()
+            if not valid_ss_link(link_clean):
+                continue
+            host = host_of(link_clean)
+            key = (host, "ss")
+            if host and key not in ws_seen:
+                ws_seen.add(key)
+                ss_picked.append(link_clean)
+            if len(ss_picked) >= ss_cap:
+                break
+        if ss_picked:
+            print(f"SS(Au1rxx+Argh73) {code} {country}: testing {len(ss_picked)}", flush=True)
+            items += [{"country": country, "link": l, "source": "ws"} for l in ss_picked]
+
+    # ShatakVPN/ConfigForge-V2Ray (JP + AU: ss:// + WS+TLS)
+    for code, country in (("JP", "Japan"), ("AU", "Australia")):
+        try:
+            stext = decode_feed(fetch_text(SHATAK_FEED.format(code_low=code.lower()), timeout=15))
+            s_ss = []
+            for line in stext.splitlines():
+                s = line.strip()
+                if not s.startswith("ss://"):
+                    continue
+                link_clean = s.split("#", 1)[0].strip()
+                if not valid_ss_link(link_clean):
+                    continue
+                host = host_of(link_clean)
+                key = (host, "ss")
+                if host and key not in ws_seen:
+                    ws_seen.add(key)
+                    s_ss.append(link_clean)
+                if len(s_ss) >= 25:
+                    break
+            if s_ss:
+                print(f"ShatakVPN {code} ss://: testing {len(s_ss)}", flush=True)
+                items += [{"country": country, "link": l, "source": "ws"} for l in s_ss]
+        except Exception as e:
+            print(f"ShatakVPN {code} skipped ({e})", flush=True)
+
+    # MatinGhanbari/v2ray-configs super-sub (pre-tested ss://)
+    try:
+        mtext = decode_feed(fetch_text(MATIN_SUPER_FEED, timeout=15))
+        m_ss = []
+        for line in mtext.splitlines():
+            s = line.strip()
+            if not s.startswith("ss://"):
+                continue
+            link_clean = s.split("#", 1)[0].strip()
+            if not valid_ss_link(link_clean):
+                continue
+            host = host_of(link_clean)
+            key = (host, "ss")
+            if host and key not in ws_seen:
+                ws_seen.add(key)
+                m_ss.append(link_clean)
+            if len(m_ss) >= 25:
+                break
+        if m_ss:
+            print(f"MatinGhanbari super-sub ss://: testing {len(m_ss)}", flush=True)
+            items += [{"country": "Unknown", "link": l, "source": "ws"} for l in m_ss]
+    except Exception as e:
+        print(f"MatinGhanbari skipped ({e})", flush=True)
+
+    # barry-far/V2ray-Config ss.txt (only JP and AU tagged to keep runtime tight)
+    try:
+        btext = decode_feed(fetch_text(BARRY_SS_FEED, timeout=15))
+        b_added = {"Japan": 0, "Australia": 0}
+        for line in btext.splitlines():
+            s = line.strip()
+            if not s.startswith("ss://"):
+                continue
+            link_part, _, frag_raw = s.partition("#")
+            frag = urllib.parse.unquote(frag_raw)
+            cname = None
+            if re.search(r"🇯🇵|(?<![A-Z])JP(?![A-Z])|japan", frag, re.I):
+                cname = "Japan"
+            elif re.search(r"🇦🇺|(?<![A-Z])AU(?![A-Z])|australia", frag, re.I):
+                cname = "Australia"
+            if not cname or b_added[cname] >= 15:
+                continue
+            link_clean = link_part.strip()
+            if not valid_ss_link(link_clean):
+                continue
+            host = host_of(link_clean)
+            key = (host, "ss")
+            if host and key not in ws_seen:
+                ws_seen.add(key)
+                items.append({"country": cname, "link": link_clean, "source": "ws"})
+                b_added[cname] += 1
+        print(f"barry-far ss://: testing JP={b_added['Japan']}, AU={b_added['Australia']}", flush=True)
+    except Exception as e:
+        print(f"barry-far skipped ({e})", flush=True)
 
     # openproxylist.com (roosterkid/openproxylist): Shadowsocks (ss://) + VLESS/VMess
     # ss:// chains cleanly behind Reality fronts too, so add healthy ss:// to ws_countries.
@@ -695,6 +802,10 @@ def select_best(results, per_country=PER_COUNTRY, source_filter="reality"):
         by_country.setdefault(r["country"], []).append(r)
     selected = {}
     for country, lst in by_country.items():
+        # Filter out throttled exits (< MIN_MBPS) if faster ones exist for this country
+        fast = [r for r in lst if (r.get("mbps") is None or r.get("mbps", 0) >= MIN_MBPS)]
+        if fast:
+            lst = fast
         lst.sort(key=lambda r: (not r.get("clean_ip"), not r.get("gemini"), -(r.get("mbps") or 0), r.get("ms", 999999)))
         limit = 999 if country in PRIORITY_COUNTRIES else per_country
         picks = []
