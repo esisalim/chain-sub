@@ -35,7 +35,7 @@ MATIN_SUPER_FEED = ("https://raw.githubusercontent.com/MatinGhanbari/v2ray-confi
                     "/main/subscriptions/v2ray/super-sub.txt")
 BARRY_SS_FEED = ("https://raw.githubusercontent.com/barry-far/V2ray-Config"
                  "/main/Splitted-By-Protocol/ss.txt")
-MIN_MBPS = float(os.environ.get("MIN_MBPS", "1.0"))
+MIN_MBPS = float(os.environ.get("MIN_MBPS", "5.0"))
 XRAY = os.environ.get("XRAY_BIN", "./xray/xray")
 TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace"
 SPEED_URL = "https://speed.cloudflare.com/__down?bytes=3000000"
@@ -259,7 +259,7 @@ def collect():
                 break
         print(f"{code} {country}: {len(raw)} reality candidates, testing {len(links)}",
               flush=True)
-        items += [{"country": country, "link": l, "source": "main"} for l in links]
+        items += [{"country": country, "link": l, "source": "main", "feed": "Au1rxx"} for l in links]
 
     # Second source: CNT-Cafe (configs tested from inside Iran, plain links,
     # mixed protocols). Country is unknown up front; the detected exit
@@ -282,7 +282,7 @@ def collect():
                 break
         print(f"CNT-Cafe: {len(raw)} reality candidates, testing {len(extra)}",
               flush=True)
-        items += [{"country": "Unknown", "link": l, "source": "cnt"} for l in extra]
+        items += [{"country": "Unknown", "link": l, "source": "cnt", "feed": "CNT-Cafe"} for l in extra]
     except Exception as e:
         print(f"CNT-Cafe skipped ({e})", flush=True)
 
@@ -323,7 +323,7 @@ def collect():
                     break
             print(f"{name} Japan: {len(raw)} reality candidates, "
                   f"testing {len(extra)}", flush=True)
-            items += [{"country": "Japan", "link": l, "source": "extra"}
+            items += [{"country": "Japan", "link": l, "source": "extra", "feed": name}
                       for l in extra]
         except Exception as e:
             print(f"{name} Japan skipped ({e})", flush=True)
@@ -332,7 +332,7 @@ def collect():
     # countries, for use behind a Reality front where Reality-over-Reality fails.
     ws_seen = set()
     for code, country in COUNTRIES.items():
-        combined_text = au1rxx_texts.get(code, "")
+        au_text = au1rxx_texts.get(code, "")
         argh_text = argh73_texts.get(country)
         if argh_text is None:
             try:
@@ -341,46 +341,52 @@ def collect():
                 argh73_texts[country] = argh_text
             except Exception:
                 argh_text = ""
-        if argh_text:
-            combined_text = combined_text + "\n" + argh_text
-        if not combined_text.strip():
-            continue
-        raw = extract_ws_candidates(combined_text)
         cap = WS_CANDIDATES_PRIORITY if country in PRIORITY_COUNTRIES else WS_CANDIDATES
         picked = []
-        for link in raw:
-            host = host_of(link)
-            key = (host, "vmess" if link.startswith("vmess://") else "vless")
-            if host and key not in ws_seen:
-                ws_seen.add(key)
-                picked.append(link)
+        for feed_name, ftext in (("Au1rxx", au_text), ("Argh73", argh_text or "")):
+            if not ftext.strip():
+                continue
+            for link in extract_ws_candidates(ftext):
+                host = host_of(link)
+                key = (host, "vmess" if link.startswith("vmess://") else "vless")
+                if host and key not in ws_seen:
+                    ws_seen.add(key)
+                    picked.append((link, feed_name))
+                if len(picked) >= cap:
+                    break
             if len(picked) >= cap:
                 break
         if picked:
-            print(f"WS {code} {country}: {len(raw)} candidates, testing {len(picked)}",
-                  flush=True)
-            items += [{"country": country, "link": l, "source": "ws"} for l in picked]
+            print(f"WS {code} {country}: testing {len(picked)}", flush=True)
+            items += [{"country": country, "link": l, "source": "ws", "feed": fn}
+                      for l, fn in picked]
 
         # Also extract ss:// from already-fetched Au1rxx + Argh73 texts (zero extra HTTP calls)
         ss_cap = 20 if country in PRIORITY_COUNTRIES else 4
         ss_picked = []
-        for line in combined_text.splitlines():
-            s = line.strip()
-            if not s.startswith("ss://"):
+        for feed_name, ftext in (("Au1rxx", au_text), ("Argh73", argh_text or "")):
+            if not ftext.strip():
                 continue
-            link_clean = s.split("#", 1)[0].strip()
-            if not valid_ss_link(link_clean):
-                continue
-            host = host_of(link_clean)
-            key = (host, "ss")
-            if host and key not in ws_seen:
-                ws_seen.add(key)
-                ss_picked.append(link_clean)
+            for line in ftext.splitlines():
+                s = line.strip()
+                if not s.startswith("ss://"):
+                    continue
+                link_clean = s.split("#", 1)[0].strip()
+                if not valid_ss_link(link_clean):
+                    continue
+                host = host_of(link_clean)
+                key = (host, "ss")
+                if host and key not in ws_seen:
+                    ws_seen.add(key)
+                    ss_picked.append((link_clean, feed_name))
+                if len(ss_picked) >= ss_cap:
+                    break
             if len(ss_picked) >= ss_cap:
                 break
         if ss_picked:
             print(f"SS(Au1rxx+Argh73) {code} {country}: testing {len(ss_picked)}", flush=True)
-            items += [{"country": country, "link": l, "source": "ws"} for l in ss_picked]
+            items += [{"country": country, "link": l, "source": "ws", "feed": fn}
+                      for l, fn in ss_picked]
 
     # ShatakVPN/ConfigForge-V2Ray (JP + AU: ss:// + WS+TLS)
     for code, country in (("JP", "Japan"), ("AU", "Australia")):
@@ -403,7 +409,7 @@ def collect():
                     break
             if s_ss:
                 print(f"ShatakVPN {code} ss://: testing {len(s_ss)}", flush=True)
-                items += [{"country": country, "link": l, "source": "ws"} for l in s_ss]
+                items += [{"country": country, "link": l, "source": "ws", "feed": "ShatakVPN"} for l in s_ss]
         except Exception as e:
             print(f"ShatakVPN {code} skipped ({e})", flush=True)
 
@@ -427,7 +433,7 @@ def collect():
                 break
         if m_ss:
             print(f"MatinGhanbari super-sub ss://: testing {len(m_ss)}", flush=True)
-            items += [{"country": "Unknown", "link": l, "source": "ws"} for l in m_ss]
+            items += [{"country": "Unknown", "link": l, "source": "ws", "feed": "MatinGhanbari"} for l in m_ss]
     except Exception as e:
         print(f"MatinGhanbari skipped ({e})", flush=True)
 
@@ -455,7 +461,7 @@ def collect():
             key = (host, "ss")
             if host and key not in ws_seen:
                 ws_seen.add(key)
-                items.append({"country": cname, "link": link_clean, "source": "ws"})
+                items.append({"country": cname, "link": link_clean, "source": "ws", "feed": "barry-far"})
                 b_added[cname] += 1
         print(f"barry-far ss://: testing JP={b_added['Japan']}, AU={b_added['Australia']}", flush=True)
     except Exception as e:
@@ -500,7 +506,7 @@ def collect():
                 if len(picked) >= cap:
                     break
             if picked:
-                items += [{"country": cname, "link": l, "source": "ws"} for l in picked]
+                items += [{"country": cname, "link": l, "source": "ws", "feed": "openproxylist"} for l in picked]
                 opl_added += len(picked)
         print(f"openproxylist ss://: {len(seen_raw)} valid, testing {opl_added} "
               f"(JP={len(ss_by_country.get('Japan', []))}, AU={len(ss_by_country.get('Australia', []))})",
@@ -711,7 +717,7 @@ def probe_speed_mbps(port, env):
 def test_one(item, idx):
     port = 18100 + idx
     res = {"country": item["country"], "link": item["link"], "ok": False,
-           "source": item.get("source", "main")}
+           "source": item.get("source", "main"), "feed": item.get("feed", "Au1rxx")}
     try:
         out_cfg = outbound(item["link"], "proxy")
     except Exception as e:
@@ -802,10 +808,10 @@ def select_best(results, per_country=PER_COUNTRY, source_filter="reality"):
         by_country.setdefault(r["country"], []).append(r)
     selected = {}
     for country, lst in by_country.items():
-        # Filter out throttled exits (< MIN_MBPS) if faster ones exist for this country
-        fast = [r for r in lst if (r.get("mbps") is None or r.get("mbps", 0) >= MIN_MBPS)]
-        if fast:
-            lst = fast
+        # Strictly keep only exits with download speed >= MIN_MBPS (default 5.0 Mbps)
+        lst = [r for r in lst if (r.get("mbps") or 0) >= MIN_MBPS]
+        if not lst:
+            continue
         lst.sort(key=lambda r: (not r.get("clean_ip"), not r.get("gemini"), -(r.get("mbps") or 0), r.get("ms", 999999)))
         limit = 999 if country in PRIORITY_COUNTRIES else per_country
         picks = []
@@ -821,6 +827,7 @@ def select_best(results, per_country=PER_COUNTRY, source_filter="reality"):
                 picks.append(r)
         selected[country] = [
             {"link": p["link"], "ms": p.get("ms"), "mbps": p.get("mbps"),
+             "feed": p.get("feed", "Au1rxx"),
              "exit_ip": p.get("exit_ip"),
              "loc": p.get("loc"), "gemini": bool(p.get("gemini")),
              "aistudio": bool(p.get("aistudio")),
@@ -852,15 +859,16 @@ def main():
     selected = select_best(results, source_filter="reality")
     ws_selected = select_best(results, source_filter="ws")
     plain = [{"country": r["country"], "link": r["link"], "ms": r.get("ms"),
-              "mbps": r.get("mbps"),
+              "mbps": r.get("mbps"), "feed": r.get("feed", "CNT-Cafe"),
               "exit_ip": r.get("exit_ip"), "loc": r.get("loc"),
               "gemini": bool(r.get("gemini")), "aistudio": bool(r.get("aistudio")),
               "yt_loc": r.get("yt_loc"), "binance": r.get("binance"),
               "clean_ip": bool(r.get("clean_ip"))}
              for r in sorted((r for r in results if r["ok"]
                               and r.get("loc_match") and r.get("source") == "cnt"
+                              and (r.get("mbps") or 0) >= MIN_MBPS
                               and r.get("loc") in ("JP", "AU")),
-                             key=lambda r: r.get("ms", 999999))]
+                             key=lambda r: -(r.get("mbps") or 0))]
     if not selected and not ws_selected:
         print("ERROR: no healthy configs; keeping previous results.json")
         return 2
