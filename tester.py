@@ -39,6 +39,7 @@ MIN_MBPS = float(os.environ.get("MIN_MBPS", "5.0"))
 XRAY = os.environ.get("XRAY_BIN", "./xray/xray")
 TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace"
 SPEED_URL = "https://speed.cloudflare.com/__down?bytes=3000000"
+CLIP_URL = "https://speed.cloudflare.com/__down?bytes=500000"
 GEMINI_URL = "https://gemini.google.com/app"
 AISTUDIO_URL = "https://aistudio.google.com/"
 BLOCK_MARKERS = ("isn't available", "is not available", "not available in your",
@@ -714,6 +715,27 @@ def probe_speed_mbps(port, env):
     return None
 
 
+def probe_stability(port, env, clips=6):
+    """Simulate 6 back-to-back 500KB video clips on fresh connections; return count passed (0..6)."""
+    ok = 0
+    for i in range(clips):
+        try:
+            r = subprocess.run(
+                ["curl", "-sS", "-o", "/dev/null", "--max-time", "4",
+                 "--no-keepalive", "-w", "%{size_download}",
+                 "--socks5-hostname", f"127.0.0.1:{port}",
+                 f"{CLIP_URL}&clip={i}"],
+                capture_output=True, text=True, env=env)
+            sz = int(float((r.stdout or "0").strip() or "0"))
+            if r.returncode == 0 and sz >= 450000:
+                ok += 1
+        except Exception:
+            pass
+        if i + 1 < clips:
+            time.sleep(0.25)
+    return ok
+
+
 def test_one(item, idx):
     port = 18100 + idx
     res = {"country": item["country"], "link": item["link"], "ok": False,
@@ -783,6 +805,8 @@ def test_one(item, idx):
                                     and geo in (None, want))
             if res.get("loc_match"):
                 res["mbps"] = probe_speed_mbps(port, env)
+                if (res.get("mbps") or 0) >= MIN_MBPS:
+                    res["clips_ok"] = probe_stability(port, env, clips=6)
         else:
             res["error"] = f"curl_rc={r.returncode}"
         return res
@@ -812,7 +836,10 @@ def select_best(results, per_country=PER_COUNTRY, source_filter="reality"):
         lst = [r for r in lst if (r.get("mbps") or 0) >= MIN_MBPS]
         if not lst:
             continue
-        lst.sort(key=lambda r: (not r.get("clean_ip"), not r.get("gemini"), -(r.get("mbps") or 0), r.get("ms", 999999)))
+        stable = [r for r in lst if (r.get("clips_ok") or 0) >= 5]
+        if stable:
+            lst = stable
+        lst.sort(key=lambda r: (-(r.get("clips_ok") or 0), not r.get("clean_ip"), not r.get("gemini"), -(r.get("mbps") or 0), r.get("ms", 999999)))
         limit = 999 if country in PRIORITY_COUNTRIES else per_country
         picks = []
         for r in lst:
@@ -827,6 +854,7 @@ def select_best(results, per_country=PER_COUNTRY, source_filter="reality"):
                 picks.append(r)
         selected[country] = [
             {"link": p["link"], "ms": p.get("ms"), "mbps": p.get("mbps"),
+             "clips_ok": p.get("clips_ok"),
              "feed": p.get("feed", "Au1rxx"),
              "exit_ip": p.get("exit_ip"),
              "loc": p.get("loc"), "gemini": bool(p.get("gemini")),
@@ -859,7 +887,8 @@ def main():
     selected = select_best(results, source_filter="reality")
     ws_selected = select_best(results, source_filter="ws")
     plain = [{"country": r["country"], "link": r["link"], "ms": r.get("ms"),
-              "mbps": r.get("mbps"), "feed": r.get("feed", "CNT-Cafe"),
+              "mbps": r.get("mbps"), "clips_ok": r.get("clips_ok"),
+              "feed": r.get("feed", "CNT-Cafe"),
               "exit_ip": r.get("exit_ip"), "loc": r.get("loc"),
               "gemini": bool(r.get("gemini")), "aistudio": bool(r.get("aistudio")),
               "yt_loc": r.get("yt_loc"), "binance": r.get("binance"),
