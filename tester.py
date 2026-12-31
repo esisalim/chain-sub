@@ -804,23 +804,17 @@ def test_one(item, idx):
                 res["mbps"] = probe_speed_mbps(port, env)
                 if (res.get("mbps") or 0) >= MIN_MBPS:
                     res["clips_ok"] = probe_stability(port, env, clips=6)
-                    # Strict clean_ip (🏠): must match YouTube country AND pass ipapi.is
-                    if res.get("clean_ip") and res.get("yt_loc") == d.get("loc"):
-                        try:
-                            chk = json.loads(fetch_text(
-                                f"https://api.ipapi.is/?q={d.get('ip')}", timeout=8))
-                            loc_cc = (chk.get("location") or {}).get("country_code")
-                            res["clean_ip"] = bool(
-                                chk.get("is_datacenter") is False
-                                and chk.get("is_vpn") is False
-                                and chk.get("is_proxy") is False
-                                and chk.get("is_abuser") is False
-                                and chk.get("is_tor") is False
-                                and loc_cc == d.get("loc")
-                            )
-                        except Exception:
-                            res["clean_ip"] = False
-                    else:
+                    # Clean IP (🏠): not flagged as public proxy, VPN, Tor, or abuser by ipapi.is
+                    try:
+                        chk = json.loads(fetch_text(
+                            f"https://api.ipapi.is/?q={d.get('ip')}", timeout=8))
+                        res["clean_ip"] = bool(
+                            chk.get("is_proxy") is False
+                            and chk.get("is_vpn") is False
+                            and chk.get("is_abuser") is False
+                            and chk.get("is_tor") is False
+                        )
+                    except Exception:
                         res["clean_ip"] = False
         else:
             res["error"] = f"curl_rc={r.returncode}"
