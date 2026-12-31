@@ -38,8 +38,8 @@ BARRY_SS_FEED = ("https://raw.githubusercontent.com/barry-far/V2ray-Config"
 MIN_MBPS = float(os.environ.get("MIN_MBPS", "5.0"))
 XRAY = os.environ.get("XRAY_BIN", "./xray/xray")
 TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace"
-SPEED_URL = "https://speed.cloudflare.com/__down?bytes=3000000"
-CLIP_URL = "https://speed.cloudflare.com/__down?bytes=500000"
+SPEED_URL = "https://speed.cloudflare.com/__down?bytes=2000000"
+CLIP_URL = "https://speed.cloudflare.com/__down?bytes=400000"
 GEMINI_URL = "https://gemini.google.com/app"
 AISTUDIO_URL = "https://aistudio.google.com/"
 BLOCK_MARKERS = ("isn't available", "is not available", "not available in your",
@@ -289,9 +289,6 @@ def collect():
 
     # Extra Japan Reality candidates from other GitHub sources
     extra_sources = [
-        ("morpheusadam",
-         "https://raw.githubusercontent.com/morpheusadam/v2ray-config"
-         "/main/subs/bundles/verified.txt", True),
         ("kamaji",
          "https://raw.githubusercontent.com/shabane/kamaji/master/hub/JP.txt",
          False),
@@ -727,7 +724,7 @@ def probe_stability(port, env, clips=6):
                  f"{CLIP_URL}&clip={i}"],
                 capture_output=True, text=True, env=env)
             sz = int(float((r.stdout or "0").strip() or "0"))
-            if r.returncode == 0 and sz >= 450000:
+            if r.returncode == 0 and sz >= 350000:
                 ok += 1
         except Exception:
             pass
@@ -807,6 +804,24 @@ def test_one(item, idx):
                 res["mbps"] = probe_speed_mbps(port, env)
                 if (res.get("mbps") or 0) >= MIN_MBPS:
                     res["clips_ok"] = probe_stability(port, env, clips=6)
+                    # Strict clean_ip (🏠): must match YouTube country AND pass ipapi.is
+                    if res.get("clean_ip") and res.get("yt_loc") == d.get("loc"):
+                        try:
+                            chk = json.loads(fetch_text(
+                                f"https://api.ipapi.is/?q={d.get('ip')}", timeout=8))
+                            loc_cc = (chk.get("location") or {}).get("country_code")
+                            res["clean_ip"] = bool(
+                                chk.get("is_datacenter") is False
+                                and chk.get("is_vpn") is False
+                                and chk.get("is_proxy") is False
+                                and chk.get("is_abuser") is False
+                                and chk.get("is_tor") is False
+                                and loc_cc == d.get("loc")
+                            )
+                        except Exception:
+                            res["clean_ip"] = False
+                    else:
+                        res["clean_ip"] = False
         else:
             res["error"] = f"curl_rc={r.returncode}"
         return res
