@@ -804,18 +804,8 @@ def test_one(item, idx):
                 res["mbps"] = probe_speed_mbps(port, env)
                 if (res.get("mbps") or 0) >= MIN_MBPS:
                     res["clips_ok"] = probe_stability(port, env, clips=6)
-                    # Clean IP (🏠): not flagged as public proxy, VPN, Tor, or abuser by ipapi.is
-                    try:
-                        chk = json.loads(fetch_text(
-                            f"https://api.ipapi.is/?q={d.get('ip')}", timeout=8))
-                        res["clean_ip"] = bool(
-                            chk.get("is_proxy") is False
-                            and chk.get("is_vpn") is False
-                            and chk.get("is_abuser") is False
-                            and chk.get("is_tor") is False
-                        )
-                    except Exception:
-                        res["clean_ip"] = False
+                # Clean IP (🏠): ip-api hosting=false & proxy=false AND YouTube country matches
+                res["clean_ip"] = bool(res.get("clean_ip") and res.get("yt_loc") == d.get("loc"))
         else:
             res["error"] = f"curl_rc={r.returncode}"
         return res
