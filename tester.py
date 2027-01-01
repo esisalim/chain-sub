@@ -791,11 +791,13 @@ def test_one(item, idx):
             if d.get("ip") and d.get("ip") == direct_ip():
                 res["error"] = "direct_leak"
                 return res
+            yt_loc = probe_youtube_loc(port, env)
+            an_blocked = {"RU", "BY", "CN", "HK", "IR", "KP", "SY", "CU"}
             res.update(ok=True, exit_ip=d.get("ip"), loc=d.get("loc"),
                        gemini=probe_google(port, GEMINI_URL, env),
                        aistudio=probe_google(port, AISTUDIO_URL, env),
-                       antigravity=probe_antigravity(port, env),
-                       yt_loc=probe_youtube_loc(port, env),
+                       antigravity=(probe_antigravity(port, env) and (yt_loc not in an_blocked) and (d.get("loc") not in an_blocked)),
+                       yt_loc=yt_loc,
                        binance=probe_binance(port, env))
             want = {v: k for k, v in COUNTRIES.items()}.get(item["country"])
             # Second geo source + hosting/proxy check (same free ip-api call)
