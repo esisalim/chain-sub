@@ -696,6 +696,27 @@ def probe_binance(port, env):
     return code.strip() in ("200", "302", "303")
 
 
+def probe_antigravity(port, env):
+    """True if Google CloudCode (Antigravity) API edge is NOT geo-blocked (404, not 403)
+    and generativelanguage.googleapis.com returns JSON instead of HTML 403."""
+    try:
+        r1 = subprocess.run(
+            ["curl", "-sS", "-o", "/dev/null", "--max-time", "6", "-w", "%{http_code}",
+             "--socks5-hostname", f"127.0.0.1:{port}",
+             "https://daily-cloudcode-pa.googleapis.com/"],
+            capture_output=True, text=True, env=env)
+        if r1.returncode != 0 or r1.stdout.strip() != "404":
+            return False
+        r2 = subprocess.run(
+            ["curl", "-sS", "--max-time", "6",
+             "--socks5-hostname", f"127.0.0.1:{port}",
+             "https://generativelanguage.googleapis.com/v1beta/models"],
+            capture_output=True, text=True, env=env)
+        return r2.returncode == 0 and (r2.stdout or "").lstrip().startswith("{")
+    except Exception:
+        return False
+
+
 def probe_speed_mbps(port, env):
     """Measure download throughput (Mbps) on a 3MB Cloudflare speed test payload."""
     try:
@@ -773,6 +794,7 @@ def test_one(item, idx):
             res.update(ok=True, exit_ip=d.get("ip"), loc=d.get("loc"),
                        gemini=probe_google(port, GEMINI_URL, env),
                        aistudio=probe_google(port, AISTUDIO_URL, env),
+                       antigravity=probe_antigravity(port, env),
                        yt_loc=probe_youtube_loc(port, env),
                        binance=probe_binance(port, env))
             want = {v: k for k, v in COUNTRIES.items()}.get(item["country"])
@@ -858,6 +880,7 @@ def select_best(results, per_country=PER_COUNTRY, source_filter="reality"):
              "exit_ip": p.get("exit_ip"),
              "loc": p.get("loc"), "gemini": bool(p.get("gemini")),
              "aistudio": bool(p.get("aistudio")),
+             "antigravity": bool(p.get("antigravity")),
              "yt_loc": p.get("yt_loc"),
              "binance": p.get("binance"), "clean_ip": bool(p.get("clean_ip"))} for p in picks]
     return selected
